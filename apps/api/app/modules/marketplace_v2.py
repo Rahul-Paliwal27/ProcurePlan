@@ -61,12 +61,19 @@ class ProjectCreate(Strict):
     contingency_inr: Decimal = Field(default=ZERO, ge=0)
 
 
+class ContractorConstraints(Strict):
+    acceptable_brand: str | None = Field(default=None, min_length=1, max_length=120)
+    max_unit_price_inr: Decimal | None = Field(default=None, gt=0)
+    min_quality_score_100: Decimal | None = Field(default=None, ge=0, le=100)
+
+
 class LineEdit(Strict):
     id: str
     quantity: Decimal = Field(gt=0)
     required_by: date | None = None
     specification: str | None = Field(default=None, max_length=1000)
     reason: str | None = Field(default=None, max_length=500)
+    constraints: ContractorConstraints | None = None
 
 
 class LineAdd(Strict):
@@ -240,7 +247,8 @@ def recipient_ids(db, org_id):
 
 
 def one_line_hash(line):
-    return canonical_hash({key: line.get(key) for key in ("id", "item_id", "quantity", "unit", "specification", "required_by")})
+    return canonical_hash({key: line.get(key) for key in ("id", "item_id", "quantity", "unit", "specification",
+                                                     "required_by", "contractor_constraints")})
 
 
 def project_card(db, project):
@@ -492,6 +500,20 @@ def validate_lines(db, project, old, body, contractor=False, baseline=None):
                 fail(422, "Customer may adjust planning quantities and dates, not catalog specification")
             if sku.specification != edit.specification:
                 fail(422, "Alternative does not meet the mandatory catalog specification")
+        if edit.constraints is not None:
+            if not contractor:
+                fail(422, "Only a contractor may set supplier sourcing constraints")
+            limits = edit.constraints
+            if limits.acceptable_brand and not limits.acceptable_brand.strip():
+                fail(422, "Required supplier brand cannot be blank")
+            if limits.max_unit_price_inr is not None:
+                exact_minor_units(limits.max_unit_price_inr, "Maximum supplier unit price")
+            constraints = {key: str(value) if isinstance(value, Decimal) else value.strip()
+                           for key, value in limits.model_dump(exclude_none=True).items()}
+            if constraints:
+                line["contractor_constraints"] = constraints
+            else:
+                line.pop("contractor_constraints", None)
         line["quantity"] = str(edit.quantity)
         required = edit.required_by or date.fromisoformat(line["required_by"])
         if required < date.today() or required > project.target_date:
@@ -781,6 +803,7 @@ def matching_offers(db, project, line):
         return [], []
     qty = Decimal(line["quantity"])
     until = date.fromisoformat(line["required_by"])
+    constraints = line.get("contractor_constraints", {})
     viable, excluded = [], []
     for offer in db.scalars(select(V2SupplierOffer).where(V2SupplierOffer.equipment_id == equipment.id)):
         profile = db.scalar(select(Profile).where(Profile.org_id == offer.org_id, Profile.kind == "supplier"))
@@ -796,11 +819,20 @@ def matching_offers(db, project, line):
             reasons.append("Firm unreserved availability is insufficient")
         if date.today() + timedelta(days=offer.lead_days) > until:
             reasons.append("Delivery window is too short")
+        if constraints.get("acceptable_brand") and offer.brand.casefold() != constraints["acceptable_brand"].casefold():
+            reasons.append("Contractor required brand differs")
+        if (constraints.get("max_unit_price_inr") and
+                offer.indicative_landed_unit_inr > Decimal(constraints["max_unit_price_inr"])):
+            reasons.append("Indicative unit price exceeds contractor limit")
+        if (constraints.get("min_quality_score_100") and
+                offer.quality_score_100 < Decimal(constraints["min_quality_score_100"])):
+            reasons.append("Offer quality is below contractor minimum")
         if reasons:
             excluded.append({"offer_id": offer.id, "reasons": reasons})
             continue
         viable.append({"supplier_id": offer.external_supplier_id, "org_id": offer.org_id,
-                       "offer_id": offer.id, "model": offer.model, "specification": offer.specification,
+                       "offer_id": offer.id, "brand": offer.brand, "model": offer.model,
+                       "specification": offer.specification,
                        "available_quantity": str(available), "unit_price": str(offer.indicative_landed_unit_inr),
                        "quality": str(offer.quality_score_100), "lead_days": offer.lead_days,
                        "risk": str(offer.risk_score_1_to_5)})
@@ -1060,6 +1092,15 @@ def valid_confirmations(db, project, inv, proposal):
                 and date.fromisoformat(data["delivery_date"]) <= date.fromisoformat(line["required_by"])
                 and offer.available_quantity - firm_reservations(db, offer.id, project.id) >= Decimal(line["quantity"])
             )
+            limits = line.get("contractor_constraints", {})
+            if limits.get("acceptable_brand") and data["brand"].casefold() != limits["acceptable_brand"].casefold():
+                valid = False
+            if (limits.get("max_unit_price_inr") and
+                    Decimal(data["unit_price_inr"]) > Decimal(limits["max_unit_price_inr"])):
+                valid = False
+            if (limits.get("min_quality_score_100") and
+                    offer.quality_score_100 < Decimal(limits["min_quality_score_100"])):
+                valid = False
             profile = db.scalar(select(Profile).where(Profile.org_id == offer.org_id, Profile.kind == "supplier"))
             if not profile or profile.status != "VERIFIED":
                 valid = False

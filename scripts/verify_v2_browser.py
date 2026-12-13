@@ -105,6 +105,20 @@ def main():
             contractor_page.goto(f"{BASE}/marketplace/invitations/{invitation_id}")
             contractor_page.get_by_role("button", name="Accept and prepare proposal").click()
             expect(contractor_page.get_by_role("heading", name="Supplier matches")).to_be_visible(timeout=30000)
+            contractor_page.get_by_text("Set limits").first.click()
+            contractor_page.get_by_label("Maximum unit price (INR)").first.fill("0.01")
+            with contractor_page.expect_response(lambda reply: reply.url.endswith("/proposal") and reply.request.method == "PATCH") as strict:
+                contractor_page.get_by_role("button", name="Save proposal version").click()
+            assert strict.value.status == 200
+            assert not get(contractor, f"/invitations/{invitation_id}/matches")["matches"][0]["top_five"]
+            contractor_page.reload()
+            contractor_page.get_by_text("Set limits").first.click()
+            contractor_page.get_by_label("Maximum unit price (INR)").first.fill("")
+            with contractor_page.expect_response(lambda reply: reply.url.endswith("/proposal") and reply.request.method == "PATCH") as restored:
+                contractor_page.get_by_role("button", name="Save proposal version").click()
+            assert restored.value.status == 200
+            assert get(contractor, f"/invitations/{invitation_id}/matches")["matches"][0]["top_five"]
+            contractor_page.reload()
             for other in ranked[1:]:
                 context, page = new_page(browser)
                 login_api(context, page, by_id[other["external_id"]])

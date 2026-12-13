@@ -143,6 +143,21 @@ def main():
             "reason": "Remove my optional addition", "expected_revision": revision(contractor, project_id)},
             headers={"Idempotency-Key": str(uuid4())}))
         assert not cleared_proposal["deviations"]
+        constrained = [{**line, "constraints": {"max_unit_price_inr": "0.01"}} if index == 0 else line
+                       for index, line in enumerate(proposal_edits)]
+        check(contractor.patch(f"/api/v1/v2/invitations/{invitation_id}/proposal", json={
+            "lines": constrained, "reason": "Test strict supplier price limit",
+            "expected_revision": revision(contractor, project_id)},
+            headers={"Idempotency-Key": str(uuid4())}))
+        assert not get(contractor, f"/invitations/{invitation_id}/matches")["matches"][0]["top_five"]
+        post(contractor, f"/invitations/{invitation_id}/requests",
+             {"expected_revision": revision(contractor, project_id)}, 409)
+        check(contractor.patch(f"/api/v1/v2/invitations/{invitation_id}/proposal", json={
+            "lines": [{**line, "constraints": {}} if index == 0 else line
+                      for index, line in enumerate(proposal_edits)],
+            "reason": "Restore feasible supplier sourcing",
+            "expected_revision": revision(contractor, project_id)},
+            headers={"Idempotency-Key": str(uuid4())}))
         assert get(contractor, f"/invitations/{tender['invitation_ids'][0]}")["invitation"]["status"] == "SUPERSEDED"
         for row in shortlist["top_five"][1:]:
             other = login(account_by_external[row["external_id"]])
