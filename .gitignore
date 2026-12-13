@@ -1,6 +1,9 @@
 .venv/
 .runtime/
 ProcurePlan_Solar_Codex_Pack/
+# Private reference copies supplied with the V2 package.
+/CHATGPT_PROJECT_CONTEXT.md
+/PROJECT_TECHNICAL_HANDOVER.md
 node_modules/
 .next/
 __pycache__/
