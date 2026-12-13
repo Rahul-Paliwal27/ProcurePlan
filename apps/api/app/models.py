@@ -753,3 +753,19 @@ class V2Milestone(Base):
     note: Mapped[str] = mapped_column(Text, default="")
     actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     __table_args__ = (UniqueConstraint("project_id", "activity_id"),)
+
+
+class V2ActivityProgress(Base):
+    __tablename__ = "v2_activity_progress"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    schedule_id: Mapped[str] = mapped_column(ForeignKey("schedules.id"))
+    activity_id: Mapped[str] = mapped_column(String(50))
+    version: Mapped[int] = mapped_column(Integer)
+    actual_start_date: Mapped[date | None] = mapped_column(Date)
+    progress_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2))
+    note: Mapped[str] = mapped_column(Text, default="")
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    __table_args__ = (
+        UniqueConstraint("project_id", "activity_id", "version"),
+        CheckConstraint("version > 0 AND progress_pct >= 0 AND progress_pct <= 100"),
+    )

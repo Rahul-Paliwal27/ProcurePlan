@@ -17,7 +17,7 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.db import SessionLocal
 from app.main import app
-from app.models import Profile, User, V2Equipment, V2SupplierOffer
+from app.models import Outbox, Profile, User, V2Equipment, V2SupplierOffer
 
 
 def check(reply, expected=200):
@@ -92,15 +92,25 @@ def main():
             observer, "/platform/feedback?category=SUGGESTION")["rows"]}
         category = get(customer, "/categories")[0]
         payload = {"name": "V2 disposable sourcing journey", "category_id": category["id"],
-            "location": "Test site, Punjab", "region": "Punjab", "ac_mw": "0.5", "dc_ac_ratio": "1.2",
+            "location": "Amritsar, Test site", "region": "Punjab", "ac_mw": "0.5", "dc_ac_ratio": "1.2",
             "site_acres": "2.43", "budget_min_inr": "0", "budget_max_inr": "100000000",
             "works_inr": "100000", "contractor_fee_inr": "20000", "contingency_inr": "30000",
             "target_duration_days": 160, "tender_response_days": 7, "supplier_response_days": 3,
             "cost_weight_pct": 40, "quality_weight_pct": 30, "schedule_weight_pct": 20,
             "risk_weight_pct": 10}
+        post(customer, "/projects", {**payload, "region": "Gujarat"}, 422)
         created = post(customer, "/projects", payload)
         project_id = created["project_id"]
         detail = get(customer, f"/projects/{project_id}")
+        check(customer.patch(f"/api/v1/v2/projects/{project_id}/planning", json={
+            **payload, "planned_start_date": detail["planned_start_date"],
+            "target_completion_date": detail["target_completion_date"],
+            "cost_weight_pct": 35, "quality_weight_pct": 35,
+            "works_inr": "120000", "expected_revision": detail["revision"]},
+            headers={"Idempotency-Key": str(uuid4())}))
+        detail = get(customer, f"/projects/{project_id}")
+        assert detail["planning"]["works_inr"] == "120000.00"
+        assert detail["config"]["weights"]["cost"] == "35"
         assert len(detail["bom"]["data"]["lines"]) > 20
         initial_lines = detail["bom"]["data"]["lines"]
         available_sku = next(row["item_id"] for row in get(customer, "/equipment")
@@ -139,8 +149,13 @@ def main():
         contractor = login(account_by_external[chosen["external_id"]])
         invitation_id = next(row["id"] for row in get(contractor, "/invitations")
                              if row["project_id"] == project_id)
+        pending_matches = get(contractor, f"/invitations/{invitation_id}/matches")
+        assert all(row["top_five"] and row["eligible_count"] == len(row["all_eligible"])
+                   for row in pending_matches["matches"])
         post(contractor, f"/invitations/{invitation_id}/respond",
-             {"decision": "ACCEPT", "expected_revision": revision(contractor, project_id)})
+             {"decision": "PREPARE", "expected_revision": revision(contractor, project_id)})
+        post(contractor, f"/invitations/{invitation_id}/respond",
+             {"decision": "ACCEPT", "expected_revision": revision(contractor, project_id)}, 409)
         proposal = get(contractor, f"/invitations/{invitation_id}")["proposal"]["data"]["lines"]
         proposal_edits = [{"id": line["id"], "quantity": line["quantity"],
                            "required_by": line["required_by"]} for line in proposal]
@@ -160,6 +175,15 @@ def main():
             "reason": "Remove my optional addition", "expected_revision": revision(contractor, project_id)},
             headers={"Idempotency-Key": str(uuid4())}))
         assert not cleared_proposal["deviations"]
+        proposed_change = check(contractor.patch(f"/api/v1/v2/invitations/{invitation_id}/proposal", json={
+            "lines": [{**line, "proposed_specification": "Optional higher rating for customer review"}
+                      if index == 0 else line for index, line in enumerate(proposal_edits)],
+            "reason": "Request specification review", "expected_revision": revision(contractor, project_id)},
+            headers={"Idempotency-Key": str(uuid4())}))
+        assert any(row.get("change") == "PROPOSED_SPECIFICATION" for row in proposed_change["deviations"])
+        proposed_line = get(contractor, f"/invitations/{invitation_id}")["proposal"]["data"]["lines"][0]
+        assert proposed_line["specification"] == proposal[0]["specification"]
+        assert proposed_line["proposed_specification"] == "Optional higher rating for customer review"
         constrained = [{**line, "constraints": {"max_unit_price_inr": "0.01"}} if index == 0 else line
                        for index, line in enumerate(proposal_edits)]
         check(contractor.patch(f"/api/v1/v2/invitations/{invitation_id}/proposal", json={
@@ -170,7 +194,9 @@ def main():
         post(contractor, f"/invitations/{invitation_id}/requests",
              {"expected_revision": revision(contractor, project_id)}, 409)
         check(contractor.patch(f"/api/v1/v2/invitations/{invitation_id}/proposal", json={
-            "lines": [{**line, "constraints": {}} if index == 0 else line
+            "lines": [{**line, "constraints": {},
+                       "proposed_specification": "Optional higher rating for customer review"}
+                      if index == 0 else line
                       for index, line in enumerate(proposal_edits)],
             "reason": "Restore feasible supplier sourcing",
             "expected_revision": revision(contractor, project_id)},
@@ -182,7 +208,7 @@ def main():
             get(other, f"/invitations/{invitation_id}", 404)
             if index == 0:
                 post(other, f"/invitations/{iid}/respond",
-                     {"decision": "ACCEPT", "expected_revision": revision(other, project_id)})
+                     {"decision": "PREPARE", "expected_revision": revision(other, project_id)})
             post(other, f"/invitations/{iid}/respond",
                  {"decision": "DECLINE", "expected_revision": revision(other, project_id)})
             assert get(other, f"/invitations/{iid}")["invitation"]["status"] == "DECLINED"
@@ -236,15 +262,35 @@ def main():
         allocated = post(contractor, f"/invitations/{invitation_id}/allocation",
                          {"expected_revision": revision(contractor, project_id)})
         assert len(allocated["selected"]) == len(chosen_pairs)
+        post(contractor, f"/invitations/{invitation_id}/bid",
+             {"duration_days": 150, "terms": "Premature bid is forbidden",
+              "expected_revision": revision(contractor, project_id)}, 409)
+        accepted = post(contractor, f"/invitations/{invitation_id}/respond",
+                        {"decision": "ACCEPT", "expected_revision": revision(contractor, project_id)})
+        assert accepted["status"] == "ACCEPTED"
         bid = post(contractor, f"/invitations/{invitation_id}/bid",
                    {"duration_days": 150, "terms": "Simulated proposal; no external commitment.",
+                    "works_inr": "130000", "contractor_fee_inr": "25000",
+                    "transportation_inr": "4000", "additional_charges_inr": "1500",
+                    "contingency_inr": "35000",
                     "expected_revision": revision(contractor, project_id)})
+        assert bid["bid"]["works_inr"] == "130000"
+        assert bid["bid"]["transportation_inr"] == "4000"
+        assert bid["bid"]["additional_charges_inr"] == "1500"
+        assert any(row.get("change") == "PROPOSED_SPECIFICATION" for row in bid["bid"]["deviations"])
+        assert Decimal(bid["bid"]["total_inr"]) == (Decimal(bid["bid"]["material_total_inr"])
+            + Decimal("130000") + Decimal("4000") + Decimal("1500") + Decimal("25000") + Decimal("35000"))
         compared = get(customer, f"/projects/{project_id}/comparison")
         assert len(compared["ranking"]) == 1
+        post(customer, f"/projects/{project_id}/award",
+             {"bid_id": bid["bid"]["id"], "expected_revision": revision(customer, project_id)}, 422)
         awarded = post(customer, f"/projects/{project_id}/award",
-                       {"bid_id": bid["bid"]["id"], "expected_revision": revision(customer, project_id)})
+                       {"bid_id": bid["bid"]["id"], "accept_variant": True,
+                        "expected_revision": revision(customer, project_id)})
         assert awarded["status"] == "CONTRACTOR_AWARDED"
-        assert get(customer, f"/projects/{project_id}")["status"] == "CONTRACTOR_AWARDED"
+        awarded_project = get(customer, f"/projects/{project_id}")
+        assert awarded_project["status"] == "CONTRACTOR_AWARDED"
+        assert Decimal(awarded_project["planning"]["works_inr"]) == Decimal("135500")
         post(customer, f"/projects/{project_id}/award",
              {"bid_id": bid["bid"]["id"], "expected_revision": revision(customer, project_id)}, 409)
         get(observer, f"/projects/{project_id}/execution", 403)
@@ -272,14 +318,35 @@ def main():
         scheduled = post(contractor, f"/projects/{project_id}/execution/schedule", {
             "activities": activities, "expected_revision": revision(contractor, project_id)})
         assert len(scheduled["result"]["material_requirements"]) == len(selected_line_ids)
-        assert [row["id"] for row in scheduled["result"]["critical_path"] if row["critical"]] == [
-            "engineering", "civil", "installation", "commissioning"]
+        critical = [row["id"] for row in scheduled["result"]["critical_path"] if row["critical"]]
+        assert critical[-2:] == ["installation", "commissioning"]
+        assert scheduled["result"]["material_requirements"]
+        progress = post(contractor, f"/projects/{project_id}/execution/activities/engineering/progress", {
+            "actual_start_date": date.today().isoformat(), "progress_pct": "20.00",
+            "note": "Simulated engineering work begun", "expected_revision": revision(contractor, project_id)})
+        assert progress["progress_pct"] == "20.00"
+        post(contractor, f"/projects/{project_id}/execution/activities/engineering/progress", {
+            "actual_start_date": date.today().isoformat(), "progress_pct": "10.00",
+            "note": "Regressing progress must fail", "expected_revision": revision(contractor, project_id)}, 409)
+        assert get(customer, f"/projects/{project_id}/execution")["activity_progress"]["engineering"]["progress_pct"] == "20.00"
         prepared = post(contractor, f"/projects/{project_id}/execution/orders/prepare", {
             "expected_revision": revision(contractor, project_id)})
         assert prepared["order_count"] >= 1
         for order_id in prepared["order_ids"]:
             post(customer, f"/projects/{project_id}/execution/orders/{order_id}/release", {
                 "expected_revision": revision(customer, project_id)})
+        delayed_activities = [{**activity, "duration": 190} if activity["id"] == "civil" else activity
+                              for activity in activities]
+        post_release = post(contractor, f"/projects/{project_id}/execution/schedule", {
+            "activities": delayed_activities, "reason": "Simulated site delay affecting supplier planning",
+            "expected_revision": revision(contractor, project_id)})
+        assert post_release["version"] == scheduled["version"] + 1
+        assert post_release["result"]["target_variance"] > 0
+        with SessionLocal() as db:
+            notified = db.scalar(select(func.count(Outbox.id)).where(
+                Outbox.project_id == project_id,
+                Outbox.event == "v2.delivery.forecast.changed"))
+            assert notified, "Released suppliers did not receive the changed delivery forecast"
         execution = get(contractor, f"/projects/{project_id}/execution")
         for order in execution["orders"]:
             supplier = supplier_clients[order["supplier_org_id"]]
@@ -302,6 +369,13 @@ def main():
                     "expected_revision": revision(contractor, project_id)})
         assert all(row["status"] == "CLOSED" for row in get(customer,
             f"/projects/{project_id}/execution")["orders"])
+        revised_schedule = post(contractor, f"/projects/{project_id}/execution/schedule", {
+            "activities": activities, "reason": "Refresh forecast after recorded delivery and receipt",
+            "expected_revision": revision(contractor, project_id)})
+        assert revised_schedule["version"] == post_release["version"] + 1
+        forecast = get(customer, f"/projects/{project_id}/execution")
+        assert forecast["baseline_schedule"]["id"] == scheduled["schedule_id"]
+        assert forecast["schedule"]["id"] == revised_schedule["schedule_id"]
         for activity in activities:
             post(contractor, f"/projects/{project_id}/execution/milestones", {
                 "activity_id": activity["id"], "completed_date": date.today().isoformat(),
@@ -325,7 +399,7 @@ def main():
                 raise AssertionError("Approved engineering BOQ was mutable")
             except DBAPIError:
                 db.rollback()
-        print("Post-award plan, critical path, released orders, delivery, inspection and completion: passed")
+        print("Post-award plan, critical path, actual progress, revised forecast, released orders, delivery, inspection and completion: passed")
         profile = get(contractor, "/contractor-profile")
         updated = check(contractor.patch("/api/v1/v2/contractor-profile", json={
             "capacity_mw": str(Decimal(profile["capacity_mw"])+1),

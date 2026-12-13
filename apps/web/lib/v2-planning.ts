@@ -1,0 +1,88 @@
+/** Pure planning-form calculations. The server remains authoritative for saved amounts and weights. */
+export const PRIORITY_KEYS = ['cost', 'quality', 'schedule', 'risk'] as const;
+export type PriorityKey = typeof PRIORITY_KEYS[number];
+export type PriorityWeights = Record<PriorityKey, number>;
+export const DEFAULT_PRIORITIES: PriorityWeights = { cost: 40, quality: 30, schedule: 20, risk: 10 };
+
+const integer = (value: number, max: number) => Number.isFinite(value)
+  ? Math.max(0, Math.min(max, Math.round(value))) : 0;
+
+/** Assign integer points by largest remainder; ties use the displayed priority order. */
+function apportioned(keys: readonly PriorityKey[], basis: PriorityWeights, total: number): PriorityWeights {
+  const sum = keys.reduce((acc, key) => acc + basis[key], 0);
+  const shares = keys.map((key, index) => {
+    const exact = sum > 0 ? basis[key] * total / sum : total / keys.length;
+    return { key, index, whole: Math.floor(exact), fraction: exact - Math.floor(exact) };
+  });
+  let remaining = total - shares.reduce((acc, share) => acc + share.whole, 0);
+  for (const share of [...shares].sort((a, b) => b.fraction - a.fraction || a.index - b.index)) {
+    if (remaining-- <= 0) break;
+    share.whole += 1;
+  }
+  return Object.fromEntries(shares.map(share => [share.key, share.whole])) as PriorityWeights;
+}
+
+/** Move one slider while redistributing all other weights in proportion to their current values. */
+export function redistributePriority(current: PriorityWeights, changed: PriorityKey, requested: number): PriorityWeights {
+  const chosen = integer(requested, 100);
+  const others = PRIORITY_KEYS.filter(key => key !== changed);
+  const basis = others.some(key => current[key] > 0) ? current : DEFAULT_PRIORITIES;
+  return { ...apportioned(others, basis, 100 - chosen), [changed]: chosen };
+}
+
+export const PROVISION_KEYS = ['works', 'fee', 'contingency'] as const;
+export type ProvisionKey = typeof PROVISION_KEYS[number];
+export type Provisions = Record<ProvisionKey, number>;
+export type FinancialLimits = Record<ProvisionKey, number>;
+// Percent of the project ceiling. This can be replaced by policy-supplied limits without changing the form.
+export const DEFAULT_FINANCIAL_LIMITS: FinancialLimits = { works: 100, fee: 100, contingency: 100 };
+export const ZERO_PROVISIONS: Provisions = { works: 0, fee: 0, contingency: 0 };
+
+/** Parse exact INR paise for range controls; reject values beyond safe slider precision. */
+export function parsePaise(value: string): number | null {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
+  if (!match) return null;
+  const amount = BigInt(match[1]) * 100n + BigInt((match[2] || '').padEnd(2, '0') || '0');
+  return amount <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(amount) : null;
+}
+
+export function rupeesFromPaise(paise: number): string {
+  if (!Number.isSafeInteger(paise) || paise < 0) return '0.00';
+  return String(Math.floor(paise / 100)) + '.' + String(paise % 100).padStart(2, '0');
+}
+
+/** Reserve at least one paise for materials, as the API requires. */
+export function sliderBudget(value: string): number | null {
+  const budget = parsePaise(value);
+  return budget !== null && budget > 0 ? budget - 1 : null;
+}
+
+export function provisionMaximum(current: Provisions, changed: ProvisionKey, budget: number,
+  limits: FinancialLimits = DEFAULT_FINANCIAL_LIMITS): number {
+  const others = PROVISION_KEYS.filter(key => key !== changed).reduce((sum, key) => sum + current[key], 0);
+  const cap = Number(BigInt(budget) * BigInt(integer(limits[changed], 100)) / 100n);
+  return Math.max(0, Math.min(cap, budget - others));
+}
+
+export function setProvision(current: Provisions, changed: ProvisionKey, requested: number, budget: number,
+  limits: FinancialLimits = DEFAULT_FINANCIAL_LIMITS): Provisions {
+  return { ...current, [changed]: integer(requested, provisionMaximum(current, changed, budget, limits)) };
+}
+
+/** Reduce provisions proportionally if the ceiling falls, retaining an exact paise total. */
+export function fitProvisions(current: Provisions, budget: number): Provisions {
+  const total = PROVISION_KEYS.reduce((sum, key) => sum + current[key], 0);
+  if (total <= budget) return current;
+  if (budget <= 0) return { ...ZERO_PROVISIONS };
+  const shares = PROVISION_KEYS.map((key, index) => {
+    const numerator = BigInt(current[key]) * BigInt(budget);
+    return { key, index, whole: Number(numerator / BigInt(total)), remainder: numerator % BigInt(total) };
+  });
+  let remaining = budget - shares.reduce((sum, share) => sum + share.whole, 0);
+  for (const share of [...shares].sort((a, b) => a.remainder === b.remainder
+    ? a.index - b.index : a.remainder > b.remainder ? -1 : 1)) {
+    if (remaining-- <= 0) break;
+    share.whole += 1;
+  }
+  return Object.fromEntries(shares.map(share => [share.key, share.whole])) as Provisions;
+}

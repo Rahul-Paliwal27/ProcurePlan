@@ -1,5 +1,7 @@
 # ProcurePlan Solar: final local application handover
 
+**Targeted workflow update, 13 December 2026:** The later Punjab, sourcing-before-acceptance, three-deadline, slider, provisional scheduling, procurement timing and actual-progress changes are described in [TARGETED_V2_WORKFLOW.md](TARGETED_V2_WORKFLOW.md) and [V2_SCHEDULING.md](V2_SCHEDULING.md). This document retains the prior final-application snapshot and its dated evidence; the targeted update supersedes its older acceptance ordering and schedule timing.
+
 **Local state, 13 December 2026:** The revised simulated marketplace runs on `feat/procureplan-v2-marketplace` at `http://localhost:3140/login`. Docker Compose runs PostgreSQL, FastAPI, worker, Next.js and the same-origin proxy. The user supplied package, credentials, database dumps and browser screenshots stay outside Git. No deployment, merge, external invitation or real purchase commitment was made.
 
 This document follows the later 36-section **Final Application Restructuring and Implementation** request. Earlier V2 pre-award evidence remains in `docs/V2_MARKETPLACE.md` and `trackers/V2_REQUIREMENTS_TRACEABILITY.md` as historical evidence. Original PRD acceptance IDs and wording remain in `docs/REQUIREMENTS_TRACEABILITY.csv`.
@@ -51,9 +53,9 @@ Private screenshots: `.runtime/v2-browser-final/` (`guided-bom-review.png`, `cat
 
 1. Open `http://localhost:3140/login`. Read the **V2** account entries from `.runtime/demo-credentials.json`; do not paste passwords into slides or commits.
 2. As Customer, open **New Project**, enter the brief, generate and edit the planning BOM, review the eligible shortlist, and send the RFQ. Show the resulting project under **My Projects**.
-3. As an invited Contractor, use **Marketplace** to accept, review the private proposal and supplier matches, send grouped RFQs, and use **Overview** for the active project. Ask an additional eligible supplier if a line is declined.
+3. As an invited Contractor, use **Marketplace** to review the complete customer brief, BOM and supplier matches. **Prepare Sourcing Proposal** creates a private proposal while the invitation remains sourcing. Send grouped RFQs and use **Overview** to monitor coverage. Ask another eligible supplier if a line is declined. Formally accept only after current full-line confirmations and a feasible allocation.
 4. As Supplier, open only the addressed request, submit the item quotation, then find it under **Overview**. A released PO appears there after customer release.
-5. As Contractor, build the feasible allocation and submit the bid. As Customer, compare the actual bid and select the contractor. Open **View schedule, materials and execution**.
+5. As Contractor, build the feasible allocation, formally accept by the acceptance deadline, then submit the actual-cost bid by its deadline. As Customer, compare current bids and select the contractor. The provisional schedule appears on award; open **View schedule, materials and execution**.
 6. Submit and approve the engineering BOQ, calculate the Gantt and material schedule, prepare orders, release a PO as Customer, report delivery as Supplier, and record physical receipt and inspection as Contractor.
 7. As Admin, show **Platform Traffic**, **Feedback** and **Improvement Suggestions**. A direct project API request returns 403.
 

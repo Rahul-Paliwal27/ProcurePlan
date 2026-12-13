@@ -56,7 +56,7 @@ def main():
         category = get(customer, "/categories")[0]
         project_id = post(customer, "/projects", {
             "name": "V2 five bid disposable acceptance", "category_id": category["id"],
-            "location": "Simulated Punjab comparison site", "region": "Punjab",
+            "location": "Amritsar, Simulated comparison site", "region": "Punjab",
             "ac_mw": "0.5", "dc_ac_ratio": "1.2", "site_acres": "2.43",
             "budget_min_inr": "0", "budget_max_inr": "100000000",
             "target_duration_days": 160, "tender_response_days": 7,
@@ -75,7 +75,7 @@ def main():
             invitation_id = next(inv["id"] for inv in get(client, "/invitations")
                                  if inv["project_id"] == project_id)
             post(client, f"/invitations/{invitation_id}/respond", {
-                "decision": "ACCEPT", "expected_revision": revision(client, project_id)})
+                "decision": "PREPARE", "expected_revision": revision(client, project_id)})
             contractors.append((client, invitation_id))
         # One compatible, disclosed higher-quantity variant must require explicit acceptance.
         variant_client, variant_invitation = contractors[0]
@@ -126,6 +126,9 @@ def main():
             allocation = post(contractor, f"/invitations/{invitation_id}/allocation", {
                 "expected_revision": revision(contractor, project_id)})
             assert allocation["status"] == "OPTIMAL"
+            accepted = post(contractor, f"/invitations/{invitation_id}/respond", {
+                "decision": "ACCEPT", "expected_revision": revision(contractor, project_id)})
+            assert accepted["status"] == "ACCEPTED"
             bid = post(contractor, f"/invitations/{invitation_id}/bid", {
                 "duration_days": 150, "terms": "Simulated five-bid comparison, no commitment",
                 "expected_revision": revision(contractor, project_id)})

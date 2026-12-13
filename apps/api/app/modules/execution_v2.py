@@ -2,8 +2,9 @@
 
 from collections import Counter, defaultdict
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_CEILING
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -13,10 +14,15 @@ from app.core.commands import command, emit, serialize
 from app.core.db import get_db
 from app.core.security import buyer, current_actor, require_role, v2_project_access
 from app.decision.common import DecisionError
-from app.decision.schedule import schedule_dag
+from app.decision.schedule import delivery_variance_days, schedule_dag
 from app.models import (
-    Organization, Project, Schedule, V2Award, V2Bid, V2Bom, V2DeliveryUpdate, V2ExecutionPlan,
-    V2Inspection, V2Milestone, V2Order, V2Receipt, V2SupplierOffer, V2SupplierResponse,
+    Organization, Project, Schedule, V2ActivityProgress, V2Award, V2Bid, V2Bom, V2Category, V2ContractorCapability,
+    V2DeliveryUpdate, V2Equipment, V2ExecutionPlan, V2Inspection, V2Milestone, V2Order,
+    V2ProjectConfig, V2Receipt, V2SupplierOffer, V2SupplierResponse,
+)
+from app.v2_schedule_templates import (
+    DEFAULT_ANNUAL_HOLDING_RATE, DEFAULT_APPROVAL_DAYS, DEFAULT_SAFETY_DAYS,
+    DEFAULT_STAGING_DAYS, TEMPLATE_VERSION, build_solar_activities,
 )
 
 router = APIRouter(prefix="/api/v1/v2/projects/{project_id}/execution", tags=["V2 execution"])
@@ -51,6 +57,8 @@ class ScheduleCreate(Strict):
     staging_days: int = Field(default=2, ge=0, le=90)
     safety_days: int = Field(default=3, ge=0, le=90)
     approval_days: int = Field(default=2, ge=0, le=90)
+    annual_holding_rate: Decimal = Field(default=Decimal(DEFAULT_ANNUAL_HOLDING_RATE), ge=0, le=1)
+    reason: str = Field(default="", max_length=1000)
     expected_revision: int = Field(ge=1)
 
 
@@ -81,6 +89,13 @@ class InspectionCreate(Strict):
 class MilestoneCreate(Strict):
     activity_id: str
     completed_date: date
+    note: str = Field(default="", max_length=1000)
+    expected_revision: int = Field(ge=1)
+
+
+class ActivityProgressCreate(Strict):
+    actual_start_date: date
+    progress_pct: Decimal = Field(ge=0, le=100)
     note: str = Field(default="", max_length=1000)
     expected_revision: int = Field(ge=1)
 
@@ -127,6 +142,132 @@ def approved_plan(db, project):
 def schedule_for(db, project):
     return db.scalar(select(Schedule).where(Schedule.project_id == project.id)
                      .order_by(Schedule.version.desc()).limit(1))
+
+
+def project_day() -> date:
+    """The project planning calendar is Asia/Kolkata, in whole calendar days."""
+    return datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+
+def create_provisional_schedule(db, project, award, actor):
+    """Create the award-time forecast in the caller's award transaction.
+
+    This is deliberately distinct from an approved engineering schedule and
+    cannot authorize preparing or releasing a purchase order.
+    """
+    config = db.scalar(select(V2ProjectConfig).where(V2ProjectConfig.project_id == project.id))
+    category = db.get(V2Category, config.category_id)
+    capability = db.scalar(select(V2ContractorCapability).where(
+        V2ContractorCapability.org_id == award.org_id,
+        V2ContractorCapability.category_id == category.id))
+    selected = []
+    for item in award.data["selected"]:
+        offer = db.get(V2SupplierOffer, item["offer_id"])
+        equipment = db.get(V2Equipment, offer.equipment_id)
+        selected.append({**item, "group_name": equipment.group_name,
+                         "lead_days": offer.lead_days})
+    activities = build_solar_activities(
+        selected, typical_min_days=category.typical_min_days,
+        typical_max_days=category.typical_max_days,
+        min_ac_mw=category.min_ac_mw, max_ac_mw=category.max_ac_mw,
+        duration_factor=capability.duration_factor if capability else Decimal("1"),
+        capacity_ac_mw=project.capacity_ac,
+        staging_days=DEFAULT_STAGING_DAYS, safety_days=DEFAULT_SAFETY_DAYS,
+        approval_days=DEFAULT_APPROVAL_DAYS,
+    )
+    result = schedule_dag(activities, project.start_date, project_day(), project.target_date,
+                          enforce_material_readiness=True,
+                          annual_holding_rate=DEFAULT_ANNUAL_HOLDING_RATE)
+    previous = schedule_for(db, project)
+    row = Schedule(project_id=project.id, version=(previous.version + 1) if previous else 1,
+                   data={"status": "PROVISIONAL", "source_award_id": award.id,
+                         "plan_id": None, "inputs": activities, "result": result,
+                         "assumptions": {"template_version": TEMPLATE_VERSION,
+                                         "category_id": category.external_id,
+                                         "capacity_ac_mw": str(project.capacity_ac),
+                                         "category_typical_min_days": category.typical_min_days,
+                                         "category_typical_max_days": category.typical_max_days,
+                                         "category_min_ac_mw": str(category.min_ac_mw),
+                                         "category_max_ac_mw": str(category.max_ac_mw),
+                                         "contractor_duration_factor": str(capability.duration_factor) if capability else "1",
+                                         "calendar": "CALENDAR_DAYS", "timezone": "Asia/Kolkata",
+                                         "staging_days": DEFAULT_STAGING_DAYS,
+                                         "safety_days": DEFAULT_SAFETY_DAYS,
+                                         "approval_days": DEFAULT_APPROVAL_DAYS,
+                                         "annual_holding_rate": DEFAULT_ANNUAL_HOLDING_RATE,
+                                         "pending_prerequisites": ["Engineering BOQ approval", "Customer PO release"],
+                                         "supplier_dates": "Confirmed quotations; no delivery commitment until PO release"},
+                         "simulated": True}, actor_id=actor.user_id)
+    db.add(row)
+    db.flush()
+    return row
+
+
+def live_forecast_inputs(db, project, activities):
+    """Overlay immutable PO terms with latest delivery and progress evidence."""
+    released = list(db.scalars(select(V2Order).where(
+        V2Order.project_id == project.id, V2Order.released_at.is_not(None))))
+    order_lines = {line["line_id"]: (order, line)
+                   for order in released for line in order.data["lines"]}
+    latest_delivery = {row.line_id: row for row in db.scalars(select(V2DeliveryUpdate).where(
+        V2DeliveryUpdate.project_id == project.id).order_by(V2DeliveryUpdate.created_at))}
+    latest_progress = {row.activity_id: row for row in db.scalars(select(V2ActivityProgress).where(
+        V2ActivityProgress.project_id == project.id).order_by(V2ActivityProgress.version))}
+    completed = {row.activity_id: row for row in db.scalars(select(V2Milestone).where(
+        V2Milestone.project_id == project.id))}
+    receipts = list(db.scalars(select(V2Receipt).where(V2Receipt.project_id == project.id)))
+    accepted_receipt_ids = {row.receipt_id for row in db.scalars(select(V2Inspection).where(
+        V2Inspection.project_id == project.id)) if row.accepted > 0}
+    commitments, uncertainties, forecast_late, forecast_activities = [], [], [], []
+    for activity in activities:
+        row = {**activity, "materials": [dict(material) for material in activity["materials"]]}
+        progress = latest_progress.get(row["id"])
+        milestone = completed.get(row["id"])
+        if milestone:
+            row["completed_on"] = milestone.completed_date.isoformat()
+            if progress and progress.actual_start_date:
+                row["actual_start"] = progress.actual_start_date.isoformat()
+            row["remaining_duration"] = 0
+        elif progress and progress.progress_pct > 0:
+            remaining = Decimal(row["duration"]) * (Decimal(100) - progress.progress_pct) / Decimal(100)
+            row["remaining_duration"] = max(1, int(remaining.to_integral_value(rounding=ROUND_CEILING)))
+            row["recorded_progress_pct"] = str(progress.progress_pct)
+        for material in row["materials"]:
+            line_id = material["id"]
+            if line_id not in order_lines:
+                continue
+            order, line = order_lines[line_id]
+            committed = line["delivery_date"]
+            update = latest_delivery.get(line_id)
+            accepted = line_totals(db, order, line_id)["accepted"]
+            complete_receipt = accepted >= Decimal(line["quantity"])
+            released_on = order.released_at.astimezone(ZoneInfo("Asia/Kolkata")).date().isoformat()
+            material.update({"released": True, "released_on": released_on,
+                             "committed_arrival": committed, "accepted_full": complete_receipt})
+            commitments.append({"material_id": line_id, "promised_arrival": committed,
+                                "released_date": released_on})
+            if complete_receipt:
+                received_on = max((receipt.received_date for receipt in receipts
+                                   if receipt.id in accepted_receipt_ids and
+                                   receipt.order_id == order.id and receipt.line_id == line_id),
+                                  default=project_day())
+                material["actual_arrival"] = received_on.isoformat()
+                material["earliest_arrival"] = received_on.isoformat()
+                material["staging"] = 0
+            else:
+                forecast = update.expected_date.isoformat() if update else committed
+                material["earliest_arrival"] = forecast
+                if update and forecast > committed:
+                    forecast_late.append({"code": "SUPPLIER_FORECAST_AFTER_COMMITMENT",
+                                          "material_id": line_id,
+                                          "committed_delivery_date": committed,
+                                          "forecast_delivery_date": forecast,
+                                          "days_late": (date.fromisoformat(forecast) - date.fromisoformat(committed)).days})
+                if (update and update.status == "DELIVERED") or forecast < project_day().isoformat():
+                    uncertainties.append({"material_id": line_id,
+                                          "reason": "Outstanding quantity has no current complete-delivery date"})
+        forecast_activities.append(row)
+    return forecast_activities, commitments, uncertainties, forecast_late
 
 
 def selected_lines(award):
@@ -183,22 +324,74 @@ def execution(project_id: str, db=Depends(get_db), actor=Depends(current_actor))
                             .order_by(V2Order.created_at)))
     deliveries = list(db.scalars(select(V2DeliveryUpdate).where(V2DeliveryUpdate.project_id == project.id)
                                  .order_by(V2DeliveryUpdate.created_at)))
+    delivery_variances = {}
+    for item in award.data["selected"]:
+        full_deliveries = [row for row in deliveries if row.line_id == item["line_id"]
+                           and row.status == "DELIVERED" and row.actual_date is not None]
+        delivered_qty = sum((row.quantity for row in full_deliveries), ZERO)
+        delivery_variances[item["line_id"]] = (
+            delivery_variance_days(item["delivery_date"], full_deliveries[-1].actual_date)
+            if full_deliveries and delivered_qty >= Decimal(item["quantity"]) else None
+        )
     receipts = list(db.scalars(select(V2Receipt).where(V2Receipt.project_id == project.id)
                                .order_by(V2Receipt.created_at)))
     inspections = list(db.scalars(select(V2Inspection).where(V2Inspection.project_id == project.id)
                                   .order_by(V2Inspection.created_at)))
     milestones = list(db.scalars(select(V2Milestone).where(V2Milestone.project_id == project.id)
                                  .order_by(V2Milestone.created_at)))
+    recorded_progress = list(db.scalars(select(V2ActivityProgress).where(
+        V2ActivityProgress.project_id == project.id).order_by(V2ActivityProgress.version)))
+    latest_progress = {row.activity_id: row for row in recorded_progress}
+    finished = {row.activity_id: row for row in milestones}
+    activity_progress = {
+        activity["id"]: {"activity_id": activity["id"],
+                         "actual_start_date": latest_progress[activity["id"]].actual_start_date
+                         if activity["id"] in latest_progress else None,
+                         "actual_finish_date": finished[activity["id"]].completed_date
+                         if activity["id"] in finished else None,
+                         "progress_pct": "100" if activity["id"] in finished else
+                         str(latest_progress[activity["id"]].progress_pct)
+                         if activity["id"] in latest_progress else "0",
+                         "recorded_version": latest_progress[activity["id"]].version
+                         if activity["id"] in latest_progress else None,
+                         "source_schedule_id": latest_progress[activity["id"]].schedule_id
+                         if activity["id"] in latest_progress else None}
+        for activity in schedule.data["inputs"]
+    } if schedule else {}
+    versions = list(db.scalars(select(Schedule).where(Schedule.project_id == project.id)
+                               .order_by(Schedule.version)))
+    baseline_schedule = next((row for row in versions if row.data.get("plan_id")), None)
+    forecast_events = [*deliveries, *receipts, *inspections, *milestones, *recorded_progress]
+    forecast_stale = bool(schedule and any(row.created_at > schedule.created_at
+                                           for row in forecast_events))
     bid = db.get(V2Bid, award.bid_id)
     return {"project": {"id": project.id, "name": project.name, "status": project.status,
                          "revision": project.revision, "start_date": project.start_date,
                          "target_date": project.target_date, "simulated": True},
             "award": {"id": award.id, "contractor_name": db.get(Organization, award.org_id).name,
-                      "amount_inr": str(bid.total), "selected": award.data["selected"]},
+                      "amount_inr": str(bid.total),
+                      "selected": [{**item, "equipment_name": db.get(V2Equipment, db.get(
+                          V2SupplierOffer, item["offer_id"]).equipment_id).name}
+                                   for item in award.data["selected"]]},
             "plan": serialize(plan) if plan else None,
             "schedule": serialize(schedule) if schedule else None,
+            "baseline_schedule": serialize(baseline_schedule) if baseline_schedule else None,
+            "forecast_stale": forecast_stale,
+            "schedule_versions": [{"id": row.id, "version": row.version,
+                                   "status": row.data.get("status", "APPROVED"),
+                                   "created_at": serialize(row.created_at),
+                                   "forecast_completion_date": row.data["result"].get("completion_date")}
+                                  for row in versions],
+            "progress": {"completed_activities": len(milestones),
+                         "total_activities": len(schedule.data["inputs"]) if schedule else 0,
+                         "actual_start_date": min((row.actual_start_date for row in recorded_progress
+                                                   if row.actual_start_date is not None),
+                                                  default=None),
+                         "forecast_completion_date": schedule.data["result"]["completion_date"] if schedule else None},
+            "activity_progress": serialize(activity_progress),
             "orders": [order_view(db, row) for row in orders],
             "deliveries": [serialize(row) for row in deliveries],
+            "delivery_variances": delivery_variances,
             "receipts": [serialize(row) for row in receipts],
             "inspections": [serialize(row) for row in inspections],
             "milestones": [serialize(row) for row in milestones]}
@@ -271,11 +464,16 @@ def create_schedule(project_id: str, body: ScheduleCreate, key: str = Header(ali
 
     def handler():
         plan = approved_plan(db, project)
-        if db.scalar(select(V2Order.id).where(V2Order.project_id == project.id,
-                                               V2Order.released_at.is_not(None))):
-            fail(409, "Released purchase commitments cannot be rescheduled")
-        if db.scalar(select(V2Milestone.id).where(V2Milestone.project_id == project.id)):
-            fail(409, "Completed milestones cannot be rescheduled")
+        has_released_order = bool(db.scalar(select(V2Order.id).where(
+            V2Order.project_id == project.id, V2Order.released_at.is_not(None))))
+        progress_ids = set(db.scalars(select(V2ActivityProgress.activity_id).where(
+            V2ActivityProgress.project_id == project.id)))
+        milestone_ids = set(db.scalars(select(V2Milestone.activity_id).where(
+            V2Milestone.project_id == project.id)))
+        if (progress_ids | milestone_ids) - {activity.id for activity in body.activities}:
+            fail(409, "Activities with recorded progress or completion must remain in the revised schedule")
+        if (has_released_order or progress_ids or milestone_ids) and len(body.reason.strip()) < 5:
+            fail(422, "Explain the forecast revision after execution or PO release")
         lines = {row["line_id"]: row for row in plan.data["lines"]}
         material_ids = [line_id for activity in body.activities for line_id in activity.material_line_ids]
         if Counter(material_ids) != Counter(lines.keys()):
@@ -287,23 +485,62 @@ def create_schedule(project_id: str, body: ScheduleCreate, key: str = Header(ali
                 offer = db.get(V2SupplierOffer, lines[line_id]["offer_id"])
                 materials.append({"id": line_id, "lead": offer.lead_days,
                                   "staging": body.staging_days, "safety": body.safety_days,
-                                  "approval": body.approval_days})
+                                  "approval": body.approval_days,
+                                  "earliest_arrival": lines[line_id].get("delivery_date"),
+                                  "value_inr": lines[line_id]["line_total_inr"]})
             activities.append({"id": activity.id, "name": activity.name,
                                "duration": activity.duration, "predecessors": activity.predecessors,
                                "materials": materials})
+        activities, commitments, uncertainties, forecast_late = live_forecast_inputs(db, project, activities)
         try:
-            result = schedule_dag(activities, project.start_date, date.today(), project.target_date)
+            result = schedule_dag(activities, project.start_date, project_day(), project.target_date,
+                                  released_commitments=commitments,
+                                  enforce_material_readiness=True,
+                                  annual_holding_rate=body.annual_holding_rate)
         except DecisionError as exc:
             fail(422, str(exc))
+        result["alerts"].extend(forecast_late)
+        result["planning_uncertainties"] = uncertainties
         previous = schedule_for(db, project)
         row = Schedule(project_id=project.id, version=(previous.version + 1) if previous else 1,
-                       data={"inputs": activities, "result": result, "plan_id": plan.id,
+                       data={"status": "APPROVED", "source_award_id": award.id,
+                             "inputs": activities, "result": result, "plan_id": plan.id,
+                             "reason": body.reason.strip(),
+                             "assumptions": {"calendar": "CALENDAR_DAYS", "timezone": "Asia/Kolkata",
+                                             "staging_days": body.staging_days,
+                                             "safety_days": body.safety_days,
+                                             "approval_days": body.approval_days,
+                                             "annual_holding_rate": str(body.annual_holding_rate),
+                                             "supplier_dates": "Confirmed quotations; PO dates are frozen on release"},
                              "simulated": True}, actor_id=actor.user_id)
         db.add(row)
         project.status = "IN_EXECUTION"
         db.flush()
-        emit(db, actor, project, "v2.schedule.created", {"schedule_id": row.id},
+        emit(db, actor, project, "v2.schedule.created", {"schedule_id": row.id,
+             "reason": body.reason.strip(), "target_variance": result["target_variance"]},
              [project.owner_org_id], f"/marketplace/projects/{project.id}/execution")
+        if previous:
+            prior_materials = {item["id"]: item for item in
+                               previous.data.get("result", {}).get("material_requirements", [])}
+            current_materials = {item["id"]: item for item in result["material_requirements"]}
+            for order in db.scalars(select(V2Order).where(V2Order.project_id == project.id,
+                                                       V2Order.status.in_(("RELEASED", "IN_DELIVERY")))):
+                changed = []
+                for item in order.data["lines"]:
+                    line_id = item["line_id"]
+                    before, after = prior_materials.get(line_id), current_materials.get(line_id)
+                    if not before or not after:
+                        continue
+                    date_fields = ("required_on_site", "planned_delivery_date", "forecast_delivery_date")
+                    if any(before.get(field) != after.get(field) for field in date_fields):
+                        changed.append({"line_id": line_id,
+                                        "required_on_site": after.get("required_on_site"),
+                                        "forecast_delivery_date": after.get("forecast_delivery_date")})
+                if changed:
+                    emit(db, actor, project, "v2.delivery.forecast.changed",
+                         {"order_id": order.id, "schedule_id": row.id, "lines": changed,
+                          "released_terms_unchanged": True}, [order.supplier_org_id],
+                         f"/marketplace/orders/{order.id}")
         return {"schedule_id": row.id, "version": row.version, "result": result}
 
     return command(db, actor, project, "v2.schedule.create", body.model_dump(mode="json"),
@@ -453,11 +690,19 @@ def complete_milestone(project_id: str, body: MilestoneCreate,
 
     def handler():
         schedule = schedule_for(db, project)
-        if not schedule:
-            fail(409, "Create an execution schedule first")
+        if not schedule or not schedule.data.get("plan_id"):
+            fail(409, "An approved engineering execution schedule is required")
         activity = next((row for row in schedule.data["inputs"] if row["id"] == body.activity_id), None)
         if not activity:
             fail(404, "Activity unavailable")
+        if body.completed_date > project_day():
+            fail(422, "Actual completion cannot be in the future")
+        latest_progress = db.scalar(select(V2ActivityProgress).where(
+            V2ActivityProgress.project_id == project.id,
+            V2ActivityProgress.activity_id == body.activity_id,
+        ).order_by(V2ActivityProgress.version.desc()).limit(1))
+        if latest_progress and body.completed_date < latest_progress.actual_start_date:
+            fail(422, "Actual completion cannot precede recorded start")
         if db.scalar(select(V2Milestone.id).where(V2Milestone.project_id == project.id,
                                                   V2Milestone.activity_id == body.activity_id)):
             fail(409, "Activity is already complete")
@@ -474,6 +719,60 @@ def complete_milestone(project_id: str, body: MilestoneCreate,
         return {"milestone_id": milestone.id}
 
     return command(db, actor, project, "v2.milestone.complete", body.model_dump(mode="json"),
+                   key, body.expected_revision, handler)
+
+
+@router.post("/activities/{activity_id}/progress")
+def record_activity_progress(project_id: str, activity_id: str, body: ActivityProgressCreate,
+                             key: str = Header(alias="Idempotency-Key"),
+                             db=Depends(get_db), actor=Depends(current_actor)):
+    project, award = scope(db, actor, project_id)
+    contractor(actor, award)
+
+    def handler():
+        schedule = schedule_for(db, project)
+        if not schedule or not schedule.data.get("plan_id"):
+            fail(409, "An approved engineering execution schedule is required")
+        if activity_id not in {item["id"] for item in schedule.data["inputs"]}:
+            fail(404, "Activity unavailable")
+        if body.actual_start_date > project_day():
+            fail(422, "Actual activity start cannot be in the future")
+        if body.progress_pct != body.progress_pct.quantize(Decimal("0.01")):
+            fail(422, "Activity progress supports at most two decimal places")
+        previous = db.scalar(select(V2ActivityProgress).where(
+            V2ActivityProgress.project_id == project.id,
+            V2ActivityProgress.activity_id == activity_id,
+        ).order_by(V2ActivityProgress.version.desc()).limit(1))
+        milestone = db.scalar(select(V2Milestone).where(
+            V2Milestone.project_id == project.id,
+            V2Milestone.activity_id == activity_id,
+        ))
+        if previous and body.actual_start_date != previous.actual_start_date:
+            fail(409, "Recorded actual start cannot be changed by a progress update")
+        if previous and body.progress_pct < previous.progress_pct:
+            fail(409, "Activity progress cannot decrease")
+        if milestone and body.actual_start_date > milestone.completed_date:
+            fail(422, "Actual start cannot follow recorded completion")
+        if body.progress_pct == 100 and not milestone:
+            fail(409, "Record the completed milestone before reporting 100% progress")
+        if milestone and body.progress_pct < 100:
+            fail(409, "A completed milestone has 100% progress")
+        row = V2ActivityProgress(project_id=project.id, schedule_id=schedule.id,
+                                 activity_id=activity_id,
+                                 version=(previous.version + 1) if previous else 1,
+                                 actual_start_date=body.actual_start_date,
+                                 progress_pct=body.progress_pct,
+                                 note=body.note, actor_id=actor.user_id)
+        db.add(row)
+        db.flush()
+        emit(db, actor, project, "v2.activity.progress.recorded",
+             {"activity_id": activity_id, "progress_id": row.id,
+              "progress_pct": str(row.progress_pct)}, [project.owner_org_id],
+             f"/marketplace/projects/{project.id}/execution")
+        return {"progress_id": row.id, "activity_id": activity_id,
+                "version": row.version, "progress_pct": str(row.progress_pct)}
+
+    return command(db, actor, project, "v2.activity.progress", body.model_dump(mode="json"),
                    key, body.expected_revision, handler)
 
 

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Shell } from '../../components/shell';
 import { useAuth } from '../../components/auth';
 import { useRecords } from '../../components/data';
-import { date, money } from '../../lib/api';
+import { date, instant, money } from '../../lib/api';
 import { Empty, ErrorNotice, Loading, Section, Status, Table } from '../../components/ui';
 
 function Home() {
@@ -16,7 +16,7 @@ function Home() {
   const [search, setSearch] = useState('');
   const source = records.rows;
   const rows = source.filter(row => {
-    if (role === 'contractor' && row.status !== 'PENDING') return false;
+    if (role === 'contractor' && !['PENDING', 'SOURCING'].includes(row.status)) return false;
     if (role === 'supplier' && (row.status !== 'OPEN' || row.responded_count >= row.line_count)) return false;
     if (role === 'customer') {
       if (filter === 'Awaiting Bids' && !(row.status === 'TENDER_OPEN' && !row.bids_received)) return false;
@@ -38,14 +38,14 @@ function Home() {
         { title: 'Project', render: row => <><Link className="text-link" href={`/marketplace/projects/${row.id}`}>{row.name}</Link><small>{row.category} · {row.location}</small></> },
         { title: 'Capacity / budget', render: row => <>{row.ac_mw} MW AC<small>{money(row.budget_min_inr)} – {money(row.budget_max_inr)}</small></> },
         { title: 'Status', render: row => <><Status value={row.status} /><small>{row.responded_count || 0} / {row.contractor_count || 0} responded · {row.bids_received || 0} bids</small></> },
-        { title: 'Dates', render: row => <>Created {date(row.created_at)}<small>{row.tender_deadline ? `Respond by ${date(row.tender_deadline)}` : 'RFQ not issued'}</small></> },
-        { title: '', render: row => <Link className="button secondary" href={`/marketplace/projects/${row.id}`}>View Project</Link> },
+        { title: 'Dates', render: row => <>Created {date(row.created_at)}<small>{row.tender_deadline ? `Bid deadline ${instant(row.tender_deadline)}` : 'RFQ not issued'}</small></> },
+        { title: '', render: row => <Link className="button secondary" href={row.status === 'DRAFT' ? `/marketplace/new?draft=${row.id}` : `/marketplace/projects/${row.id}`}>{row.status === 'DRAFT' ? 'Continue Planning' : 'View Project'}</Link> },
       ] : role === 'contractor' ? [
         { title: 'Project', render: row => <><strong>{row.project?.name}</strong><small>{row.project?.customer_name} · {row.project?.category}</small></> },
         { title: 'Location / capacity', render: row => <>{row.project?.location}<small>{row.project?.ac_mw} MW AC</small></> },
         { title: 'Budget / target', render: row => <>{money(row.project?.budget_min_inr)} – {money(row.project?.budget_max_inr)}<small>Target {date(row.project?.target_completion_date)}</small></> },
-        { title: 'Respond by', render: row => <>{date(row.tender_deadline)}<small><Status value={row.status} /></small></> },
-        { title: '', render: row => <Link className="button secondary" href={`/marketplace/invitations/${row.id}`}>View Project</Link> },
+        { title: 'Next deadline', render: row => <>{instant(row.status === 'PENDING' ? row.supplier_deadline : row.acceptance_deadline)}<small><Status value={row.status} /></small></> },
+        { title: '', render: row => <Link className="button secondary" href={`/marketplace/invitations/${row.id}`}>{row.status === 'SOURCING' ? 'Continue Sourcing' : 'View Project'}</Link> },
       ] : [
         { title: 'Request', render: row => <><strong>{row.project_name}</strong><small>{row.contractor_name}</small></> },
         { title: 'Equipment', render: row => `${row.line_count} requested items` },
