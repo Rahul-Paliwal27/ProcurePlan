@@ -41,7 +41,8 @@ class ProjectCreate(Strict):
     region: str = Field(min_length=2, max_length=100)
     ac_mw: Decimal = Field(gt=0)
     dc_ac_ratio: Decimal = Field(gt=0, le=2)
-    site_acres: Decimal = Field(gt=0)
+    site_acres: Decimal | None = Field(default=None, gt=0)
+    additional_requirements: str = Field(default="", max_length=3000)
     budget_min_inr: Decimal = Field(ge=0)
     budget_max_inr: Decimal = Field(gt=0)
     planned_start_date: date | None = None
@@ -120,6 +121,9 @@ class ResponseLine(Strict):
     delivery_date: date | None = None
     valid_until: datetime | None = None
     remarks: str = Field(default="", max_length=1000)
+    included_charges_inr: Decimal = Field(default=ZERO, ge=0)
+    warranty_months: int | None = Field(default=None, ge=0, le=360)
+    commercial_conditions: str = Field(default="", max_length=1000)
 
 
 class SupplierRespond(Strict):
@@ -256,13 +260,26 @@ def project_card(db, project):
     cat = db.get(V2Category, cfg.category_id)
     tender = latest_tender(db, project.id)
     award = db.scalar(select(V2Award).where(V2Award.project_id == project.id, V2Award.active.is_(True)))
+    bids_received = (db.scalar(select(func.count(func.distinct(V2Bid.invitation_id)))
+                    .join(V2Invitation, V2Invitation.id == V2Bid.invitation_id)
+                    .where(V2Invitation.tender_id == tender.id)) or 0) if tender else 0
+    invitation_statuses = list(db.scalars(select(V2Invitation.status).where(
+        V2Invitation.tender_id == tender.id))) if tender else []
     return {"id": project.id, "name": project.name, "status": project.status,
             "revision": project.revision, "region": project.region, "location": project.location,
+            "created_at": serialize(project.created_at), "customer_name": db.get(Organization, project.owner_org_id).name,
             "planned_start_date": project.start_date.isoformat(),
             "target_completion_date": project.target_date.isoformat(),
-            "category": cat.name, "ac_mw": str(project.capacity_ac), "budget_max_inr": str(cfg.budget_max_inr),
+            "category": cat.name, "ac_mw": str(project.capacity_ac),
+            "site_acres": str(cfg.site_acres),
+            "mount_type": cat.mount_type,
+            "additional_requirements": cfg.options.get("additional_requirements", ""),
+            "budget_min_inr": str(cfg.budget_min_inr), "budget_max_inr": str(cfg.budget_max_inr),
+            "bids_received": bids_received, "contractor_count": len(invitation_statuses),
+            "responded_count": sum(status != "PENDING" for status in invitation_statuses),
             "tender_deadline": serialize(tender.deadline) if tender else None,
-            "award_id": award.id if award else None, "simulated": True, "workflow_version": 2}
+            "award_id": award.id if award else None, "awarded_contractor_org_id": award.org_id if award else None,
+            "simulated": True, "workflow_version": 2}
 
 
 def project_details(db, actor, project):
@@ -401,6 +418,7 @@ def create_project(body: ProjectCreate, key: str = Header(alias="Idempotency-Key
         exact_minor_units(value, label)
     weights = weight_data(body)
     cat = category(db, body.category_id)
+    site_acres = body.site_acres or (body.ac_mw * cat.planning_acres_per_mw_ac).quantize(Decimal("0.0001"))
     if (body.planned_start_date is None) != (body.target_completion_date is None):
         fail(422, "Provide both the planned start and target completion dates")
     date_start = body.planned_start_date or date.today()
@@ -422,7 +440,7 @@ def create_project(body: ProjectCreate, key: str = Header(alias="Idempotency-Key
                             "max_ac_mw": cat.max_ac_mw, "inverter_kw": cat.inverter_kw,
                             "transformer_mva": cat.transformer_mva, "mount_type": cat.mount_type},
                            rules, equipment, ac_mw=body.ac_mw, dc_ac_ratio=body.dc_ac_ratio,
-                           site_acres=body.site_acres, include_water=body.include_water_option,
+                           site_acres=site_acres, include_water=body.include_water_option,
                            include_rental=body.include_rental_option)
     except V2CalculationError as exc:
         fail(422, str(exc))
@@ -437,13 +455,14 @@ def create_project(body: ProjectCreate, key: str = Header(alias="Idempotency-Key
     def handler():
         db.add(project)
         db.flush()
-        cfg = V2ProjectConfig(project_id=project.id, category_id=cat.id, site_acres=body.site_acres,
+        cfg = V2ProjectConfig(project_id=project.id, category_id=cat.id, site_acres=site_acres,
               dc_ac_ratio=body.dc_ac_ratio, budget_min_inr=body.budget_min_inr,
               budget_max_inr=body.budget_max_inr, target_duration_days=body.target_duration_days,
               tender_response_days=body.tender_response_days, supplier_response_days=body.supplier_response_days,
               weights=weights, options={"include_water": body.include_water_option,
                                         "include_rental": body.include_rental_option,
-                                        "max_suppliers": body.max_suppliers})
+                                        "max_suppliers": body.max_suppliers,
+                                        "additional_requirements": body.additional_requirements.strip()})
         db.add(cfg)
         snapshot = V2Bom(project_id=project.id, owner_key=project.id, scope="customer", version=1,
                          status="CURRENT", data=bom, reason="Generated planning BOM", actor_id=actor.user_id)
@@ -719,8 +738,21 @@ def respond_invitation(invitation_id: str, body: RespondInvitation, key: str = H
         fail(422, "Choose accept or decline")
     def handler():
         tender = db.get(V2Tender, inv.tender_id)
-        if inv.status != "PENDING" or tender.status != "OPEN" or tender.deadline <= now():
+        if tender.status != "OPEN" or tender.deadline <= now():
             fail(409, "Invitation is no longer open")
+        if body.decision == "ACCEPT" and inv.status != "PENDING":
+            fail(409, "Invitation is no longer pending")
+        if body.decision == "DECLINE" and inv.status not in {"PENDING", "ACCEPTED"}:
+            fail(409, "Invitation cannot be declined")
+        if body.decision == "DECLINE" and inv.status == "ACCEPTED":
+            if latest_bid(db, inv.id):
+                fail(409, "A submitted bid cannot be withdrawn as an invitation")
+            for request in db.scalars(select(V2SupplierRequest).where(
+                    V2SupplierRequest.invitation_id == inv.id, V2SupplierRequest.status == "OPEN")):
+                request.status = "SUPERSEDED"
+                emit(db, actor, project, "v2.tender.changed", {"request_id": request.id,
+                    "status": "SUPERSEDED"}, recipient_ids(db, request.supplier_org_id),
+                    f"/marketplace/requests/{request.id}")
         inv.status = "ACCEPTED" if body.decision == "ACCEPT" else "DECLINED"
         inv.reason = body.reason
         inv.revision += 1
@@ -860,7 +892,15 @@ def get_matches(invitation_id: str, db=Depends(get_db), actor=Depends(current_ac
     if inv.status not in {"ACCEPTED", "BID_SUBMITTED"}:
         fail(409, "Accept the invitation to source suppliers")
     proposal = latest_bom(db, project.id, inv.id)
-    return {"proposal_bom_id": proposal.id, "matches": line_matches(db, project, proposal, config(db, project.id).weights)}
+    requested_pairs = db.execute(select(V2SupplierRequestLine.bom_line_id, V2SupplierRequestLine.offer_id)
+        .join(V2SupplierRequest, V2SupplierRequest.id == V2SupplierRequestLine.request_id)
+        .where(V2SupplierRequest.invitation_id == inv.id,
+               V2SupplierRequest.proposal_bom_id == proposal.id,
+               V2SupplierRequest.status == "OPEN")).all()
+    return {"proposal_bom_id": proposal.id,
+            "matches": line_matches(db, project, proposal, config(db, project.id).weights),
+            "requested_pairs": [{"line_id": line_id, "offer_id": offer_id}
+                                for line_id, offer_id in requested_pairs]}
 
 
 @router.post("/invitations/{invitation_id}/requests")
@@ -939,6 +979,9 @@ def request_projection(db, request, with_lines=False):
     result = {**serialize(request), "supplier_name": org.name,
               "contractor_name": db.get(Organization, inv.org_id).name,
               "project_name": db.get(Project, request.project_id).name}
+    line_ids = list(db.scalars(select(V2SupplierRequestLine.id).where(V2SupplierRequestLine.request_id == request.id)))
+    result["line_count"] = len(line_ids)
+    result["responded_count"] = sum(1 for line_id in line_ids if latest_response(db, line_id))
     if with_lines:
         result["lines"] = []
         for line in db.scalars(select(V2SupplierRequestLine).where(V2SupplierRequestLine.request_id == request.id)
@@ -983,6 +1026,9 @@ def validate_confirmation(db, request, request_line, body):
     if body.status == "CONFIRMED" and body.quantity < Decimal(line["quantity"]):
         fail(422, "A single-source confirmation must cover the full line quantity")
     exact_minor_units(body.unit_price_inr, "Landed unit price")
+    exact_minor_units(body.included_charges_inr, "Included charges")
+    if body.included_charges_inr > body.unit_price_inr:
+        fail(422, "Included charges cannot exceed the landed unit price")
     exact_minor_units(body.unit_price_inr * Decimal(line["quantity"]), "Confirmed line total")
     if body.status == "CONFIRMED" and body.quantity > offer.available_quantity - firm_reservations(db, offer.id, request.project_id):
         fail(409, "Confirmed quantity exceeds unreserved supplier availability")
@@ -996,7 +1042,10 @@ def validate_confirmation(db, request, request_line, body):
             "line_total_inr": str(body.unit_price_inr * Decimal(line["quantity"])),
             "brand": body.brand, "model": body.model, "specification": body.specification,
             "unit": body.unit, "delivery_date": body.delivery_date.isoformat(),
-            "valid_until": body.valid_until.isoformat(), "remarks": body.remarks}
+            "valid_until": body.valid_until.isoformat(), "remarks": body.remarks,
+            "included_charges_inr": str(body.included_charges_inr),
+            "warranty_months": body.warranty_months,
+            "commercial_conditions": body.commercial_conditions}
 
 
 @router.post("/requests/{request_id}/responses")
@@ -1382,7 +1431,7 @@ def comparison(db, project):
 def compare_bids(project_id: str, db=Depends(get_db), actor=Depends(current_actor)):
     project = v2_project_access(db, actor, project_id)
     buyer(actor, project)
-    if project.status == "CONTRACTOR_AWARDED":
+    if project.status in {"CONTRACTOR_AWARDED", "IN_EXECUTION", "COMPLETED"}:
         award = db.scalar(select(V2Award).where(V2Award.project_id == project.id, V2Award.active.is_(True)))
         return {"award": serialize(award), "selected_bid": bid_projection(db, db.get(V2Bid, award.bid_id))}
     result, _ = comparison(db, project)
@@ -1444,7 +1493,9 @@ def select_contractor(project_id: str, body: AwardCreate, key: str = Header(alia
         tender.status = "CLOSED"
         project.contractor_org_id = inv.org_id
         project.status = "CONTRACTOR_AWARDED"
-        project.reserved = bid.total
+        # Project.works/fee/contingency are already committed by the budget
+        # constraint. Reserve only confirmed material cost once at award.
+        project.reserved = allocation.total
         db.flush()
         for other in invites:
             if other.id != inv.id:

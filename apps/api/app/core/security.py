@@ -9,7 +9,7 @@ from argon2 import PasswordHasher
 from app.core.db import get_db
 from app.models import (
     Award, Invitation, Membership, Project, PurchaseOrder, Session, User,
-    V2Invitation, V2SupplierRequest,
+    V2Invitation, V2Order, V2SupplierRequest,
 )
 
 password_hasher = PasswordHasher()
@@ -63,8 +63,10 @@ def current_actor(request: Request, pair=Depends(current_session), db=Depends(ge
     membership = next((m for m in memberships if m.id == session.membership_id), None)
     if not membership:
         raise HTTPException(403, "Choose an assigned workspace")
-    if membership.role == "observer" and not request.url.path.startswith("/api/v1/v2/directory"):
-        raise HTTPException(403, "This workspace can view the directory only")
+    if membership.role == "observer" and not (
+        request.method == "GET" and request.url.path.startswith("/api/v1/v2/platform/")
+    ):
+        raise HTTPException(403, "Platform monitoring access only")
     return Actor(user, membership, memberships, session.id, request.url.path)
 
 
@@ -181,11 +183,15 @@ def v2_project_access(db, actor, project_id, write=False):
         )
         or (
             actor.role == "supplier"
-            and db.scalar(
-                select(V2SupplierRequest.id).where(
+            and (
+                db.scalar(select(V2SupplierRequest.id).where(
                     V2SupplierRequest.project_id == project.id,
                     V2SupplierRequest.supplier_org_id == actor.org_id,
-                )
+                )) or db.scalar(select(V2Order.id).where(
+                    V2Order.project_id == project.id,
+                    V2Order.supplier_org_id == actor.org_id,
+                    V2Order.released_at.is_not(None),
+                ))
             )
         )
     )

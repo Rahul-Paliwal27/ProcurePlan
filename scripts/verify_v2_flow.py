@@ -12,7 +12,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
 
 from app.core.db import SessionLocal
 from app.main import app
@@ -69,15 +70,31 @@ def main():
             assert sum(user.password_hash.startswith('$argon2') for user in demo_users) == 84
 
         observer = login(account_by_external[next(row["user_id"] for row in accounts if row["role"] == "observer")])
-        assert get(observer, "/directory/customers")["total"] == 10
-        assert get(observer, "/directory/contractors")["total"] == 25
-        assert get(observer, "/directory/suppliers")["total"] == 48
+        traffic = get(observer, "/platform/traffic")
+        assert all(traffic["accounts_by_role"][role] >= count for role, count in
+                   {"customer": 10, "contractor": 25, "supplier": 48, "observer": 1}.items())
+        get(observer, "/directory/customers", 403)
         get(observer, "/projects", 403)
+        get(observer, "/profile", 403)
         customer = login(account_by_external["CU001"])
+        own = get(customer, "/profile")
+        updated_contact = check(customer.patch("/api/v1/v2/profile", json={
+            "full_name": own["name"], "email": own["email"],
+            "contact_name": own["contact_name"], "phone": "0123456789",
+            "address": own["address"], "website": own["website"],
+            "expected_revision": own["revision"]},
+            headers={"Idempotency-Key": str(uuid4())}))
+        assert updated_contact["revision"] == own["revision"] + 1
+        assert get(customer, "/profile")["phone"] == "0123456789"
+        feedback = post(customer, "/feedback", {"category": "SUGGESTION", "subject": "Schedule view",
+                     "message": "Please show material timing alerts in the execution workspace."})
+        assert feedback["feedback_id"] in {row["id"] for row in get(
+            observer, "/platform/feedback?category=SUGGESTION")["rows"]}
         category = get(customer, "/categories")[0]
         payload = {"name": "V2 disposable sourcing journey", "category_id": category["id"],
             "location": "Test site, Punjab", "region": "Punjab", "ac_mw": "0.5", "dc_ac_ratio": "1.2",
             "site_acres": "2.43", "budget_min_inr": "0", "budget_max_inr": "100000000",
+            "works_inr": "100000", "contractor_fee_inr": "20000", "contingency_inr": "30000",
             "target_duration_days": 160, "tender_response_days": 7, "supplier_response_days": 3,
             "cost_weight_pct": 40, "quality_weight_pct": 30, "schedule_weight_pct": 20,
             "risk_weight_pct": 10}
@@ -159,12 +176,16 @@ def main():
             "expected_revision": revision(contractor, project_id)},
             headers={"Idempotency-Key": str(uuid4())}))
         assert get(contractor, f"/invitations/{tender['invitation_ids'][0]}")["invitation"]["status"] == "SUPERSEDED"
-        for row in shortlist["top_five"][1:]:
+        for index, row in enumerate(shortlist["top_five"][1:]):
             other = login(account_by_external[row["external_id"]])
             iid = next(item["id"] for item in get(other, "/invitations") if item["project_id"] == project_id)
             get(other, f"/invitations/{invitation_id}", 404)
+            if index == 0:
+                post(other, f"/invitations/{iid}/respond",
+                     {"decision": "ACCEPT", "expected_revision": revision(other, project_id)})
             post(other, f"/invitations/{iid}/respond",
                  {"decision": "DECLINE", "expected_revision": revision(other, project_id)})
+            assert get(other, f"/invitations/{iid}")["invitation"]["status"] == "DECLINED"
         matches = get(contractor, f"/invitations/{invitation_id}/matches")
         assert all(row["top_five"] for row in matches["matches"])
         chosen_pairs = [{"line_id": row["line_id"], "offer_id": row["top_five"][0]["offer_id"]}
@@ -173,6 +194,7 @@ def main():
                          {"selected": chosen_pairs, "expected_revision": revision(contractor, project_id)})
         assert requested["line_supplier_pair_count"] == len(chosen_pairs)
         assert requested["group_count"] < len(chosen_pairs)
+        assert len(get(contractor, f"/invitations/{invitation_id}/matches")["requested_pairs"]) == len(chosen_pairs)
         before = get(contractor, f"/invitations/{invitation_id}/readiness")
         assert before["covered_lines"] == 0
         post(contractor, f"/invitations/{invitation_id}/allocation",
@@ -181,9 +203,11 @@ def main():
         with SessionLocal() as db:
             supplier_by_org = {row.org_id: row.data["external_id"] for row in db.scalars(
                 select(Profile).where(Profile.kind == "supplier")) if "external_id" in row.data}
+        supplier_clients = {}
         for index, request_id in enumerate(requested["request_ids"]):
             req = get(contractor, f"/requests/{request_id}")
             supplier = login(account_by_external[supplier_by_org[req["supplier_org_id"]]])
+            supplier_clients[req["supplier_org_id"]] = supplier
             if len(requested["request_ids"]) > 1:
                 foreign = requested["request_ids"][1 if index == 0 else 0]
                 get(supplier, f"/requests/{foreign}", 404)
@@ -223,6 +247,85 @@ def main():
         assert get(customer, f"/projects/{project_id}")["status"] == "CONTRACTOR_AWARDED"
         post(customer, f"/projects/{project_id}/award",
              {"bid_id": bid["bid"]["id"], "expected_revision": revision(customer, project_id)}, 409)
+        get(observer, f"/projects/{project_id}/execution", 403)
+        get(other, f"/projects/{project_id}/execution", 404)
+        execution = get(contractor, f"/projects/{project_id}/execution")
+        assert execution["award"]["selected"]
+        plan = post(contractor, f"/projects/{project_id}/execution/plan", {
+            "notes": "Engineering review of selected supplier materials",
+            "line_notes": {}, "expected_revision": revision(contractor, project_id)})
+        post(customer, f"/projects/{project_id}/execution/plan/{plan['plan_id']}/approve", {
+            "expected_revision": revision(customer, project_id)})
+        selected_line_ids = [line["line_id"] for line in execution["award"]["selected"]]
+        activities = [
+            {"id": "engineering", "name": "Detailed engineering", "duration": 10,
+             "predecessors": [], "material_line_ids": []},
+            {"id": "civil", "name": "Civil construction", "duration": 20,
+             "predecessors": ["engineering"], "material_line_ids": []},
+            {"id": "procurement", "name": "Procurement preparation", "duration": 15,
+             "predecessors": ["engineering"], "material_line_ids": []},
+            {"id": "installation", "name": "Equipment installation", "duration": 25,
+             "predecessors": ["civil", "procurement"], "material_line_ids": selected_line_ids},
+            {"id": "commissioning", "name": "Testing and commissioning", "duration": 10,
+             "predecessors": ["installation"], "material_line_ids": []},
+        ]
+        scheduled = post(contractor, f"/projects/{project_id}/execution/schedule", {
+            "activities": activities, "expected_revision": revision(contractor, project_id)})
+        assert len(scheduled["result"]["material_requirements"]) == len(selected_line_ids)
+        assert [row["id"] for row in scheduled["result"]["critical_path"] if row["critical"]] == [
+            "engineering", "civil", "installation", "commissioning"]
+        prepared = post(contractor, f"/projects/{project_id}/execution/orders/prepare", {
+            "expected_revision": revision(contractor, project_id)})
+        assert prepared["order_count"] >= 1
+        for order_id in prepared["order_ids"]:
+            post(customer, f"/projects/{project_id}/execution/orders/{order_id}/release", {
+                "expected_revision": revision(customer, project_id)})
+        execution = get(contractor, f"/projects/{project_id}/execution")
+        for order in execution["orders"]:
+            supplier = supplier_clients[order["supplier_org_id"]]
+            own_order = get(supplier, f"/orders/{order['id']}")
+            assert own_order["project_id"] == project_id
+            foreign_supplier = next(client for org, client in supplier_clients.items()
+                                    if org != order["supplier_org_id"])
+            get(foreign_supplier, f"/orders/{order['id']}", 404)
+            for line in order["lines"]:
+                post(supplier, f"/projects/{project_id}/execution/orders/{order['id']}/delivery", {
+                    "line_id": line["line_id"], "status": "DELIVERED", "quantity": line["quantity"],
+                    "expected_date": date.today().isoformat(), "actual_date": date.today().isoformat(),
+                    "expected_revision": revision(supplier, project_id)})
+                receipt = post(contractor, f"/projects/{project_id}/execution/orders/{order['id']}/receipt", {
+                    "line_id": line["line_id"], "quantity": line["quantity"],
+                    "received_date": date.today().isoformat(),
+                    "expected_revision": revision(contractor, project_id)})
+                post(contractor, f"/projects/{project_id}/execution/receipts/{receipt['receipt_id']}/inspect", {
+                    "accepted": line["quantity"], "rejected": "0",
+                    "expected_revision": revision(contractor, project_id)})
+        assert all(row["status"] == "CLOSED" for row in get(customer,
+            f"/projects/{project_id}/execution")["orders"])
+        for activity in activities:
+            post(contractor, f"/projects/{project_id}/execution/milestones", {
+                "activity_id": activity["id"], "completed_date": date.today().isoformat(),
+                "expected_revision": revision(contractor, project_id)})
+        completed = post(customer, f"/projects/{project_id}/execution/complete", {
+            "expected_revision": revision(customer, project_id)})
+        assert completed["status"] == "COMPLETED"
+        assert get(customer, f"/projects/{project_id}/comparison")["award"]
+        with SessionLocal() as db:
+            try:
+                db.execute(text("UPDATE v2_orders SET total = total + 1 WHERE id = :id"),
+                           {"id": prepared["order_ids"][0]})
+                db.commit()
+                raise AssertionError("Released order terms were mutable")
+            except DBAPIError:
+                db.rollback()
+            try:
+                db.execute(text("UPDATE v2_execution_plans SET status = 'DRAFT' WHERE id = :id"),
+                           {"id": plan["plan_id"]})
+                db.commit()
+                raise AssertionError("Approved engineering BOQ was mutable")
+            except DBAPIError:
+                db.rollback()
+        print("Post-award plan, critical path, released orders, delivery, inspection and completion: passed")
         profile = get(contractor, "/contractor-profile")
         updated = check(contractor.patch("/api/v1/v2/contractor-profile", json={
             "capacity_mw": str(Decimal(profile["capacity_mw"])+1),

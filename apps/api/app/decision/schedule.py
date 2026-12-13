@@ -142,6 +142,22 @@ def schedule_dag(
     if len(rows) != len(activities):
         raise DecisionError("SCHEDULE_CYCLE", "Activity dependency graph contains a cycle")
     completion = max((row["early_finish"] for row in rows), default=start)
+    # The backward pass exposes total float and the actual critical path.  A
+    # material can be due before an activity starts even when that activity
+    # itself has float; procurement dates remain tied to its early start.
+    late = {}
+    for row in reversed(rows):
+        identifier = row["id"]
+        late_finish = min(
+            (_add(late[successor]["late_start"], -lag)
+             for successor in outgoing[identifier]
+             for predecessor, lag in incoming[successor] if predecessor == identifier),
+            default=completion,
+        )
+        late_start = _add(late_finish, -_duration(by_id[identifier].get("duration", 0), "activity duration"))
+        late[identifier] = {"id": identifier, "late_finish": late_finish, "late_start": late_start,
+                            "total_float_days": _difference(late_start, row["early_start"]),
+                            "critical": late_start == row["early_start"]}
     frozen = released_commitments or []
     for commitment in frozen:
         material_id = str(commitment.get("material_id", commitment.get("id", "")))
@@ -158,6 +174,7 @@ def schedule_dag(
     return json_safe(
         {
             "activities": rows,
+            "critical_path": [late[row["id"]] for row in rows],
             "material_requirements": [materials[k] for k in sorted(materials)],
             "completion_date": completion,
             "target_completion": target,

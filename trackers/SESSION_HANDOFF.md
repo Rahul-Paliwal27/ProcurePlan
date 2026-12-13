@@ -1,5 +1,9 @@
 # ProcurePlan Solar handoff - 14 October 2026
 
+## Final V2 marketplace handoff - 13 December 2026
+
+The current branch is `feat/procureplan-v2-marketplace`. Local Compose is running at `http://localhost:3140/login` with healthy PostgreSQL, API and web. The latest final application implementation, four navigation sets, migrations, safe data handling, actual tests, screenshots and open checks are in `docs/FINAL_APPLICATION_V2.md` and EV-26 of `trackers/TEST_EVIDENCE.md`. Private V2 passwords remain in ignored `.runtime/demo-credentials.json`; do not commit the supplied pack or credential files. The older handoff below is retained as historical version 1 evidence.
+
 The local application runs at http://localhost:3140/login through healthy Docker Compose PostgreSQL/API/worker/Next/nginx. Interface is deliberately generic and usable as requested. Final application source: `8e2d5831843cbaf50afa8baf040d5b0baf07d43f`; previous implementation commit `977b93d` and planning commit `23ef93a` preserved. Subsequent handoff commit updates evidence/docs only. No public deployment, real invitations or purchase commitments.
 
 Demo customer: `customer@demo.procureplan.local`; contractor: `contractor-1@demo.procureplan.local`; supplier: `supplier-1@demo.procureplan.local`; admin/reviewer: `reviewer@demo.procureplan.local`. Shared generated local password remains in ignored `.runtime/demo-credentials.json`, already shared privately with the user. Completed-case accounts/password are separately in `.runtime/completed-demo-credentials.json`. Do not commit either file or reset existing records. Customer chooses assigned workspace after login. Completed-case version 1 is a simulated frozen-date case; live drafts/in-progress cases are preserved.

@@ -667,3 +667,89 @@ class V2SupportTicket(Base):
     subject: Mapped[str] = mapped_column(String(160))
     message: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(String(20), default="OPEN")
+
+
+class V2Feedback(Base):
+    __tablename__ = "v2_feedback"
+    org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    category: Mapped[str] = mapped_column(String(30))
+    subject: Mapped[str] = mapped_column(String(160))
+    message: Mapped[str] = mapped_column(Text)
+    __table_args__ = (CheckConstraint("category IN ('FEEDBACK','SUGGESTION','ISSUE')"),)
+
+
+class V2ExecutionPlan(Base):
+    __tablename__ = "v2_execution_plans"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    award_id: Mapped[str] = mapped_column(ForeignKey("v2_awards.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="DRAFT")
+    data: Mapped[dict] = mapped_column(JSONB)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    approved_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("project_id", "version"),)
+
+
+class V2Order(Base):
+    __tablename__ = "v2_orders"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    plan_id: Mapped[str] = mapped_column(ForeignKey("v2_execution_plans.id"))
+    supplier_org_id: Mapped[str] = mapped_column(ForeignKey("organizations.id"))
+    status: Mapped[str] = mapped_column(String(25), default="DRAFT")
+    total: Mapped[Decimal] = mapped_column(Numeric(18, 2))
+    data: Mapped[dict] = mapped_column(JSONB)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    released_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("project_id", "supplier_org_id"), CheckConstraint("total > 0"))
+
+
+class V2DeliveryUpdate(Base):
+    __tablename__ = "v2_delivery_updates"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    order_id: Mapped[str] = mapped_column(ForeignKey("v2_orders.id"))
+    line_id: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(25))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    expected_date: Mapped[date] = mapped_column(Date)
+    actual_date: Mapped[date | None] = mapped_column(Date)
+    note: Mapped[str] = mapped_column(Text, default="")
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    __table_args__ = (
+        CheckConstraint("quantity > 0"),
+        CheckConstraint("status IN ('ACKNOWLEDGED','SHIPPED','DELIVERED','DELAYED')"),
+    )
+
+
+class V2Receipt(Base):
+    __tablename__ = "v2_receipts"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    order_id: Mapped[str] = mapped_column(ForeignKey("v2_orders.id"))
+    line_id: Mapped[str] = mapped_column(String(100))
+    quantity: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    received_date: Mapped[date] = mapped_column(Date)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    __table_args__ = (CheckConstraint("quantity > 0"),)
+
+
+class V2Inspection(Base):
+    __tablename__ = "v2_inspections"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    receipt_id: Mapped[str] = mapped_column(ForeignKey("v2_receipts.id"), unique=True)
+    accepted: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    rejected: Mapped[Decimal] = mapped_column(Numeric(18, 4))
+    note: Mapped[str] = mapped_column(Text, default="")
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    __table_args__ = (CheckConstraint("accepted >= 0 AND rejected >= 0"),)
+
+
+class V2Milestone(Base):
+    __tablename__ = "v2_milestones"
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"))
+    activity_id: Mapped[str] = mapped_column(String(50))
+    completed_date: Mapped[date] = mapped_column(Date)
+    note: Mapped[str] = mapped_column(Text, default="")
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    __table_args__ = (UniqueConstraint("project_id", "activity_id"),)

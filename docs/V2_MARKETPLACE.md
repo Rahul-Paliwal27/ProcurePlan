@@ -1,5 +1,7 @@
 # V2 marketplace local handover
 
+**Historical pre-award snapshot.** The later final application request supersedes the status and open-gate statements below. Current implementation, navigation, post-award workflow and evidence are in [FINAL_APPLICATION_V2.md](FINAL_APPLICATION_V2.md). This snapshot is retained for traceability.
+
 **Status, 13 December 2026:** V2 pre-award procurement runs locally on `feat/procureplan-v2-marketplace`. This is an academic simulated workflow. No production deployment, external email, real invitation or purchase order occurred. The private supplied pack and credential files remain outside Git and Docker build context.
 
 ## Run and recovery

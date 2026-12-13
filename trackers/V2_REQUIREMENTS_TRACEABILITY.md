@@ -1,5 +1,7 @@
 # V2 change traceability
 
+**Historical pre-award map.** These states describe the earlier V2 implementation and are preserved as evidence. The later final application implementation and current open checks are recorded in `docs/FINAL_APPLICATION_V2.md` and EV-26 in `trackers/TEST_EVIDENCE.md`.
+
 Source: private `ProcurePlan_Solar_Codex_Pack/CODEX_IMPLEMENTATION_PROMPT.md`, 13 December 2026. These V2 IDs map to that prompt's numbered sections. Historical V1 acceptance IDs and wording are preserved in their original trackers. `VERIFYING` and `OPEN` are not acceptance passes.
 
 | V2 ID | Prompt section | Implementation and evidence | State |

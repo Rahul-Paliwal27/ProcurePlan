@@ -1,5 +1,9 @@
 # Implementation change history
 
+## Final four-role V2 application - 13 December 2026
+
+Replaced the pre-award V2 navigation with Customer, Contractor, Supplier and monitoring Admin journeys. Added guided customer project/BOM/RFQ, separated Marketplace and Overview, fuller supplier quotations and follow-up alternative sourcing, accepted-contractor withdrawal before bid, and post-award engineering approval, CPM/Gantt, grouped customer-released POs, supplier delivery, contractor receipt/inspection, milestones and completion. Added two additive migrations and persisted Admin traffic/feedback. Preserved legacy version 1 routes and original source acceptance records. See `docs/FINAL_APPLICATION_V2.md` and EV-26 for current verified scope and open checks.
+
 ## Planning baseline dated 14 October 2026
 
 Created the roadmap, execution instructions, reference fixtures and blank implementation trackers from the supplied PRD. Commit `23ef93a`; this baseline did not contain an application.
