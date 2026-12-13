@@ -10,7 +10,8 @@ import { command, money } from '../../../lib/api';
 import { decimalSub } from '../../../lib/format';
 import {
   DEFAULT_PRIORITIES, PRIORITY_KEYS, PROVISION_KEYS, ZERO_PROVISIONS,
-  fitProvisions, parsePaise, provisionMaximum, redistributePriority, rupeesFromPaise, setProvision, sliderBudget,
+  fitProvisions, normalizeFinancialLimits, overLimitProvisions, parsePaise, provisionMaximum,
+  redistributePriority, rupeesFromPaise, setProvision, sliderBudget,
   type PriorityWeights, type Provisions,
 } from '../../../lib/v2-planning';
 
@@ -38,6 +39,7 @@ function CreateProject() {
   const { identity } = useAuth();
   const router = useRouter();
   const categories = useRecords(identity?.active_membership?.role === 'customer' ? '/v2/categories' : null);
+  const financialPolicy = useRecords(identity?.active_membership?.role === 'customer' ? '/v2/planning-limits' : null);
   const [choice, setChoice] = useState('');
   const [maxBudget, setMaxBudget] = useState('');
   const [weights, setWeights] = useState<PriorityWeights>({ ...DEFAULT_PRIORITIES });
@@ -57,8 +59,11 @@ function CreateProject() {
   const detail = useRecords(draftId ? '/v2/projects/' + draftId : null);
   const project = detail.rows[0];
   const selected = categories.rows.find(row => row.id === choice) || categories.rows[0];
+  const financialLimits = normalizeFinancialLimits(financialPolicy.rows[0]);
   const provisionBudget = sliderBudget(maxBudget);
+  const fullBudget = parsePaise(maxBudget);
   const provisionTotal = PROVISION_KEYS.reduce((total, key) => total + provisions[key], 0);
+  const policyExcess = fullBudget === null ? [] : overLimitProvisions(provisions, fullBudget, financialLimits);
   const materialAvailable = decimalSub(maxBudget || '0', rupeesFromPaise(provisionTotal));
   const bomEstimate = project?.bom?.data?.estimated_total_inr;
   const remaining = bomEstimate ? decimalSub(materialAvailable, bomEstimate) : materialAvailable;
@@ -192,14 +197,18 @@ function CreateProject() {
   async function savePlanning(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!formRef.current || submitting.current) return;
-    if (draftId && !dirty) { go(2); return; }
+    if (draftId && !dirty && !financialPolicy.loading && !financialPolicy.error &&
+        financialPolicy.rows[0] && !policyExcess.length) { go(2); return; }
     const form = new FormData(formRef.current);
     const value = (name: string) => String(form.get(name) || '').trim();
     const days = Math.round((Date.parse(value('target_completion_date') + 'T00:00:00Z') -
       Date.parse(value('planned_start_date') + 'T00:00:00Z')) / 86400000);
     submitting.current = true; setBusy(true); setError(null);
     try {
+      if (financialPolicy.loading || financialPolicy.error || !financialPolicy.rows[0])
+        throw new Error('Financial limits are unavailable. Refresh the project before saving.');
       if (provisionBudget === null || provisionTotal > provisionBudget) throw new Error('Planning provisions exceed the available budget.');
+      if (policyExcess.length) throw new Error('Reduce the ' + policyExcess.map(key => PROVISION_LABELS[key]).join(', ') + ' provision to the current financial limit.');
       if (bomDirty && draftId && !window.confirm('Updating planning inputs will regenerate the BOM and discard unsaved BOM edits. Continue?')) return;
       const payload = {
         name: value('name'), category_id: selected?.id || value('category_id'),
@@ -245,10 +254,10 @@ function CreateProject() {
     <nav className="v2-stepper" aria-label="Project creation progress">
       {STAGE_TITLES.map((title, index) => <span key={title} className={index === stage ? 'current' : index < stage ? 'complete' : ''} aria-current={index === stage ? 'step' : undefined}>{index + 1}. {title}</span>)}
     </nav>
-    <ErrorNotice error={categories.error || detail.error || error} />
-    {(!urlReady || !hydrated || categories.loading) && <Loading />}
+    <ErrorNotice error={categories.error || financialPolicy.error || detail.error || error} />
+    {(!urlReady || !hydrated || categories.loading || financialPolicy.loading) && <Loading />}
     <form ref={formRef} onSubmit={savePlanning} onChange={() => setDirty(true)} className="v2-form"
-      hidden={!urlReady || !hydrated || stage > 1}>
+      hidden={!urlReady || !hydrated || financialPolicy.loading || stage > 1}>
       <section className="panel v2-content v2-stage" hidden={stage !== 0}>
         <h2>Project brief</h2><div className="v2-grid">
           <Field label="Project name"><input name="name" required minLength={3} maxLength={200} /></Field>
@@ -294,13 +303,14 @@ function CreateProject() {
         <div className="v2-slider-footer"><strong>Total priority: {PRIORITY_KEYS.reduce((sum, key) => sum + weights[key], 0)}%</strong>
           <button type="button" className="button secondary" onClick={() => { setWeights({ ...DEFAULT_PRIORITIES }); setDirty(true); }}>Reset to Default</button></div>
         <h3>Cost provisions</h3><p className="muted">Move each slider to assign rupees and paise. The available range adjusts to keep a positive material allowance.</p>
+        {policyExcess.length > 0 && <p className="notice">This saved draft exceeds the current limit for {policyExcess.map(key => PROVISION_LABELS[key]).join(', ')}. Adjust these provisions before saving.</p>}
         <div className="v2-slider-list">
           {PROVISION_KEYS.map(key => <label className="v2-slider-row" key={key}><span>{PROVISION_LABELS[key]}</span>
-            <input type="range" min="0" max={provisionBudget === null ? '0' : rupeesFromPaise(provisionMaximum(provisions, key, provisionBudget))}
-              step="0.01" value={rupeesFromPaise(provisions[key])} disabled={provisionBudget === null || provisionBudget === 0}
+            <input type="range" min="0" max={provisionBudget === null ? '0' : rupeesFromPaise(Math.max(provisions[key], provisionMaximum(provisions, key, provisionBudget, financialLimits)))}
+              step="0.01" value={rupeesFromPaise(provisions[key])} disabled={provisionBudget === null || provisionBudget === 0 || financialPolicy.loading || Boolean(financialPolicy.error)}
               onChange={event => {
                 const amount = parsePaise(event.target.value);
-                if (provisionBudget !== null && amount !== null) setProvisions(current => setProvision(current, key, amount, provisionBudget));
+                if (provisionBudget !== null && amount !== null) setProvisions(current => setProvision(current, key, amount, provisionBudget, financialLimits));
                 setDirty(true);
               }} aria-label={PROVISION_LABELS[key]} />
             <output>{money(rupeesFromPaise(provisions[key]))}</output></label>)}

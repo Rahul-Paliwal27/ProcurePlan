@@ -34,9 +34,22 @@ export const PROVISION_KEYS = ['works', 'fee', 'contingency'] as const;
 export type ProvisionKey = typeof PROVISION_KEYS[number];
 export type Provisions = Record<ProvisionKey, number>;
 export type FinancialLimits = Record<ProvisionKey, number>;
-// Percent of the project ceiling. This can be replaced by policy-supplied limits without changing the form.
+// Percent of the project ceiling. The API supplies the active policy; these defaults cover initial loading.
 export const DEFAULT_FINANCIAL_LIMITS: FinancialLimits = { works: 100, fee: 100, contingency: 100 };
 export const ZERO_PROVISIONS: Provisions = { works: 0, fee: 0, contingency: 0 };
+
+/** Accept only complete server policy values; never treat malformed data as a tighter financial rule. */
+export function normalizeFinancialLimits(value: unknown): FinancialLimits {
+  if (typeof value !== 'object' || value === null) return { ...DEFAULT_FINANCIAL_LIMITS };
+  const source = value as Record<string, unknown>;
+  const parsed = {} as FinancialLimits;
+  for (const key of PROVISION_KEYS) {
+    const cap = Number(source[key]);
+    if (!Number.isInteger(cap) || cap < 0 || cap > 100) return { ...DEFAULT_FINANCIAL_LIMITS };
+    parsed[key] = cap;
+  }
+  return parsed;
+}
 
 /** Parse exact INR paise for range controls; reject values beyond safe slider precision. */
 export function parsePaise(value: string): number | null {
@@ -67,6 +80,13 @@ export function provisionMaximum(current: Provisions, changed: ProvisionKey, bud
 export function setProvision(current: Provisions, changed: ProvisionKey, requested: number, budget: number,
   limits: FinancialLimits = DEFAULT_FINANCIAL_LIMITS): Provisions {
   return { ...current, [changed]: integer(requested, provisionMaximum(current, changed, budget, limits)) };
+}
+
+/** Validate a saved draft against a policy that may have changed since it was last edited. */
+export function overLimitProvisions(current: Provisions, budget: number,
+  limits: FinancialLimits): ProvisionKey[] {
+  return PROVISION_KEYS.filter(key =>
+    BigInt(current[key]) * 100n > BigInt(budget) * BigInt(limits[key]));
 }
 
 /** Reduce provisions proportionally if the ceiling falls, retaining an exact paise total. */

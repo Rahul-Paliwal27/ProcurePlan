@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  DEFAULT_PRIORITIES, fitProvisions, parsePaise, provisionMaximum, redistributePriority,
-  rupeesFromPaise, setProvision, sliderBudget, type PriorityWeights,
+  DEFAULT_PRIORITIES, fitProvisions, normalizeFinancialLimits, overLimitProvisions,
+  parsePaise, provisionMaximum, redistributePriority, rupeesFromPaise, setProvision,
+  sliderBudget, type PriorityWeights,
 } from './v2-planning.ts';
 
 function exactHundred(weights: PriorityWeights) {
@@ -42,4 +43,16 @@ test('provisions cannot exceed the budget and remain proportional if it falls', 
   const fitted = fitProvisions(initial, 500000);
   assert.deepEqual(fitted, { works: 333333, fee: 111111, contingency: 55556 });
   assert.equal(Object.values(fitted).reduce((a, b) => a + b, 0), 500000);
+});
+
+test('server financial caps constrain each slider and flag a draft saved under an older policy', () => {
+  const limits = normalizeFinancialLimits({ works: 60, fee: 15, contingency: 10 });
+  const budget = 1_000_000;
+  assert.deepEqual(limits, { works: 60, fee: 15, contingency: 10 });
+  assert.equal(provisionMaximum({ works: 0, fee: 100_000, contingency: 0 }, 'works', budget, limits), 600_000);
+  assert.deepEqual(setProvision({ works: 0, fee: 100_000, contingency: 0 }, 'works', 900_000, budget, limits),
+    { works: 600_000, fee: 100_000, contingency: 0 });
+  assert.deepEqual(overLimitProvisions({ works: 600_001, fee: 150_000, contingency: 100_000 }, budget, limits), ['works']);
+  assert.deepEqual(normalizeFinancialLimits({ works: 60, fee: 150, contingency: 10 }),
+    { works: 100, fee: 100, contingency: 100 });
 });

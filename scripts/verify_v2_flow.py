@@ -91,6 +91,7 @@ def main():
         assert feedback["feedback_id"] in {row["id"] for row in get(
             observer, "/platform/feedback?category=SUGGESTION")["rows"]}
         category = get(customer, "/categories")[0]
+        assert get(customer, "/planning-limits") == {"works": 100, "fee": 100, "contingency": 100}
         payload = {"name": "V2 disposable sourcing journey", "category_id": category["id"],
             "location": "Amritsar, Test site", "region": "Punjab", "ac_mw": "0.5", "dc_ac_ratio": "1.2",
             "site_acres": "2.43", "budget_min_inr": "0", "budget_max_inr": "100000000",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from math import ceil
@@ -38,6 +39,21 @@ PUNJAB_DISTRICTS = {
     "sangrur", "shaheed bhagat singh nagar", "sbs nagar", "nawanshahr", "sri muktsar sahib",
     "muktsar", "tarn taran",
 }
+
+
+def parse_financial_limits(settings):
+    limits = {}
+    for key, variable in (("works", "V2_WORKS_MAX_PCT"),
+                          ("fee", "V2_FEE_MAX_PCT"),
+                          ("contingency", "V2_CONTINGENCY_MAX_PCT")):
+        raw = settings.get(variable, "100")
+        if not str(raw).isdigit() or not 0 <= int(raw) <= 100:
+            raise ValueError(f"{variable} must be a whole percentage from 0 to 100")
+        limits[key] = int(raw)
+    return limits
+
+
+FINANCIAL_LIMITS = parse_financial_limits(os.environ)
 
 
 class Strict(BaseModel):
@@ -264,6 +280,11 @@ def validate_planning(body: ProjectCreate):
         exact_minor_units(value, label)
     if body.works_inr + body.contractor_fee_inr + body.contingency_inr >= body.budget_max_inr:
         fail(422, "Planning provisions must leave a positive material budget")
+    for label, value, key in (("Works", body.works_inr, "works"),
+                              ("Contractor fee", body.contractor_fee_inr, "fee"),
+                              ("Contingency", body.contingency_inr, "contingency")):
+        if value * 100 > body.budget_max_inr * FINANCIAL_LIMITS[key]:
+            fail(422, f"{label} provision exceeds the configured {FINANCIAL_LIMITS[key]}% project limit")
     if (body.planned_start_date is None) != (body.target_completion_date is None):
         fail(422, "Provide both the planned start and target completion dates")
     start = body.planned_start_date or local_today()
@@ -433,6 +454,12 @@ def project_details(db, actor, project):
         card["invitation"] = serialize(inv) if inv else None
         card["bom"] = serialize(latest_bom(db, project.id, inv.id)) if inv and latest_bom(db, project.id, inv.id) else None
     return card
+
+
+@router.get("/planning-limits")
+def planning_limits(actor=Depends(current_actor)):
+    require_role(actor, "customer")
+    return FINANCIAL_LIMITS
 
 
 @router.get("/categories")
