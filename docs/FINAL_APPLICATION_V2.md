@@ -17,7 +17,7 @@ The revised interface has these primary links only:
 | Supplier | Marketplace, Overview, Profile, Inbox | Unanswered grouped RFQs |
 | Admin | Platform Traffic, Feedback, Improvement Suggestions | Platform Traffic |
 
-Customer New Project is a guided brief, estimated catalog BOM review and eligible contractor shortlist ending at **Send RFQ to Selected Contractors**. The brief accepts dates, budget range, optional available land, category based mounting, priorities and additional requirements. BOM review supports catalog add/remove and quantity/date changes. Exact catalog specifications are displayed and protected by the technical matching rule. The customer project record shows actual response and bid progress, comparison, selection and its execution link. Contractor and supplier Marketplace and Overview are separate persisted views. The supplier form saves line decisions, price, included charges, product, delivery, warranty, validity and commercial conditions. A declined line can be sourced from another ranked eligible supplier. Accepted contractors may withdraw before bidding; active supplier requests are superseded.
+Customer New Project is a guided brief, estimated catalog BOM review and eligible contractor shortlist ending at **Send RFQ to Selected Contractors**. The brief accepts dates, budget range, optional available land, category based mounting, priorities and additional requirements. BOM review supports catalog add/remove, supported specification variants and quantity/date changes. Specifications remain backed by verified catalog items and the technical matching rule. The customer project record shows actual response and bid progress, comparison, selection and its execution link. Contractor and supplier Marketplace and Overview are separate persisted views. The supplier form saves line decisions, price, included charges, product, delivery, warranty, validity and commercial conditions. A declined line can be sourced from another ranked eligible supplier. Accepted contractors may withdraw before bidding; active supplier requests are superseded.
 
 After a customer selects a valid bid, the awarded contractor submits a distinct engineering BOQ for customer approval, saves a dependency based CPM schedule and material requirement plan, prepares grouped supplier orders and records physical receipt, inspection and milestones. The customer alone releases POs and completes a project after all order lines and milestones close. Suppliers see only their released orders and report delivery progress. The Gantt and inventory table use persisted schedule and order data. FastAPI owns transitions, permissions, ranking, allocation, dates, money and completion guards; the Next.js application calls `/api/v1` on the same origin. No domain record uses browser storage.
 
@@ -41,10 +41,11 @@ Admin is a monitoring role backed by the existing internal `observer` membership
 | Next.js production build and TypeScript; Docker web/API images | Passed |
 | Ruff on changed Python modules and scripts | Passed |
 | Four-role Chromium journey: guided BOM add/remove, RFQ, contractor/supplier workspaces, Admin monitoring, schedule, delivery, receipt and inspection | Passed |
+| Customer guided BOM specification variant replacement, checked against persisted catalog SKU | Passed in a separate local browser draft |
 | Continuation of the **same guided project**: supplier decline, new ranked supplier request, all quotations, feasible allocation and bid, customer award after competing contractor withdrawal, engineering approval, Gantt, PO, supplier delivery, contractor receipt and inspection | Passed across persisted browser runs; the customer award was initially rejected while another contractor remained accepted, then passed after the controlled withdrawal |
 | Local `http://localhost:3140/api/v1/ready` and login page | PostgreSQL ready and HTTP 200 |
 
-Private screenshots: `.runtime/v2-browser-final/` (`guided-bom-review.png`, `contractor-matches.png`, `supplier-grouped-rfq.png`, `complete-bid-comparison.png`, `complete-customer-award.png`, `complete-customer-execution.png`, `complete-supplier-delivery.png`, `complete-contractor-inspection.png`, `admin-feedback.png`). The folder is ignored by Git.
+Private screenshots: `.runtime/v2-browser-final/` (`guided-bom-review.png`, `catalog-specification-change.png`, `contractor-matches.png`, `supplier-grouped-rfq.png`, `complete-bid-comparison.png`, `complete-customer-award.png`, `complete-customer-execution.png`, `complete-supplier-delivery.png`, `complete-contractor-inspection.png`, `admin-feedback.png`). The folder is ignored by Git.
 
 ## Demonstration path
 
@@ -60,7 +61,7 @@ Private screenshots: `.runtime/v2-browser-final/` (`guided-bom-review.png`, `con
 
 Removed `scripts/verify_v2_browser.py` and `scripts/verify_v2_observer_browser.py`: they encoded superseded page labels and the old observer directory. The final browser scripts replace their supported checks. No migration, source acceptance file, dataset, legacy route or unrelated user file was deleted.
 
-- Arbitrary free-text BOM specification changes remain constrained to catalog backed specifications. Users can select a different catalog SKU by add/remove; unmatched specifications cannot be treated as technically eligible. Engineering BOQ quantity amendments after award are not exposed in V2.
+- Arbitrary free-text BOM specifications remain constrained to catalog backed alternatives; unmatched specifications cannot be treated as technically eligible. Engineering BOQ quantity amendments after award are not exposed in V2.
 - One live browser project was verified through the first inspected order line; full all-order closeout and Completed state were verified by the disposable PostgreSQL API journey. A final browser completion run on that same project remains open.
 - Cross-project simultaneous supplier stock and contractor capacity races, first-time user study, remote CI and hosted deployment remain open evidence gates. A production invitation or PO must not be issued from this academic demo.
 
