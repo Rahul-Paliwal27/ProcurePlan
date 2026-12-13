@@ -925,6 +925,7 @@ def list_invitations(db=Depends(get_db), actor=Depends(current_actor)):
 
 @router.get("/invitations/{invitation_id}")
 def get_invitation(invitation_id: str, db=Depends(get_db), actor=Depends(current_actor)):
+    require_role(actor, "contractor")
     project, inv = invitation(db, actor, invitation_id)
     tender = db.get(V2Tender, inv.tender_id)
     proposal = latest_bom(db, project.id, inv.id)

@@ -25,7 +25,8 @@ def check(reply):
 def login(browser, account, destination):
     context = browser.new_context(viewport={"width": 1440, "height": 960}, timezone_id="Asia/Kolkata")
     page = context.new_page()
-    page.goto(f"{BASE}/login")
+    role = "admin" if account["role"] == "observer" else account["role"]
+    page.goto(f"{BASE}/login?role={role}")
     page.get_by_label("Work email").fill(account["email"])
     page.get_by_label("Password").fill(account["password"])
     page.get_by_role("button", name="Sign in", exact=False).click()

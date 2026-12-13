@@ -4,8 +4,9 @@ import { useState } from 'react';
 import { Shell } from '../../components/shell';
 import { useAuth } from '../../components/auth';
 import { useRecords } from '../../components/data';
+import { RecordCard } from '../../components/record-cards';
 import { date, instant, money } from '../../lib/api';
-import { Empty, ErrorNotice, Loading, Section, Status, Table } from '../../components/ui';
+import { Empty, ErrorNotice, Loading, Section } from '../../components/ui';
 
 function Home() {
   const { identity } = useAuth();
@@ -34,25 +35,44 @@ function Home() {
     <div className="page-heading"><div><span className="eyebrow">{role === 'customer' ? 'Customer projects' : role === 'contractor' ? 'New customer invitations' : 'New contractor requests'}</span><h1>{title}</h1><p>{role === 'customer' ? 'Track every project from planning through completion.' : role === 'contractor' ? 'Project opportunities addressed to your organization.' : 'Grouped equipment requests addressed to your organization.'}</p></div>{role === 'customer' && <Link href="/marketplace/new" className="button primary">New Project</Link>}</div>
     {role === 'customer' && <div className="segmented" role="group" aria-label="Project status filter">{['All Projects', 'Awaiting Bids', 'Bids Received', 'Ongoing', 'Completed', 'Draft', 'Cancelled'].map(name => <button key={name} className={filter === name ? 'active' : ''} onClick={() => setFilter(name)}>{name}</button>)}</div>}
     <Section title={role === 'customer' ? filter : role === 'contractor' ? 'Incoming RFQs' : 'Incoming supplier RFQs'} actions={<input className="search" aria-label="Search projects and requests" type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search by project, category or region" />}>
-      <div className="v2-content"><ErrorNotice error={records.error} />{records.loading ? <Loading /> : !rows.length ? <Empty title="Nothing here yet">{role === 'customer' ? 'Create a project or choose another filter.' : 'New invitations appear here when sent to your organization.'}</Empty> : <Table rows={rows} columns={role === 'customer' ? [
-        { title: 'Project', render: row => <><Link className="text-link" href={`/marketplace/projects/${row.id}`}>{row.name}</Link><small>{row.category} · {row.location}</small></> },
-        { title: 'Capacity / budget', render: row => <>{row.ac_mw} MW AC<small>{money(row.budget_min_inr)} – {money(row.budget_max_inr)}</small></> },
-        { title: 'Status', render: row => <><Status value={row.status} /><small>{row.responded_count || 0} / {row.contractor_count || 0} responded · {row.bids_received || 0} bids</small></> },
-        { title: 'Dates', render: row => <>Created {date(row.created_at)}<small>{row.tender_deadline ? `Bid deadline ${instant(row.tender_deadline)}` : 'RFQ not issued'}</small></> },
-        { title: '', render: row => <Link className="button secondary" href={row.status === 'DRAFT' ? `/marketplace/new?draft=${row.id}` : `/marketplace/projects/${row.id}`}>{row.status === 'DRAFT' ? 'Continue Planning' : 'View Project'}</Link> },
-      ] : role === 'contractor' ? [
-        { title: 'Project', render: row => <><strong>{row.project?.name}</strong><small>{row.project?.customer_name} · {row.project?.category}</small></> },
-        { title: 'Location / capacity', render: row => <>{row.project?.location}<small>{row.project?.ac_mw} MW AC</small></> },
-        { title: 'Budget / target', render: row => <>{money(row.project?.budget_min_inr)} – {money(row.project?.budget_max_inr)}<small>Target {date(row.project?.target_completion_date)}</small></> },
-        { title: 'Next deadline', render: row => <>{instant(row.status === 'PENDING' ? row.supplier_deadline : row.acceptance_deadline)}<small><Status value={row.status} /></small></> },
-        { title: '', render: row => <Link className="button secondary" href={`/marketplace/invitations/${row.id}`}>{row.status === 'SOURCING' ? 'Continue Sourcing' : 'View Project'}</Link> },
-      ] : [
-        { title: 'Request', render: row => <><strong>{row.project_name}</strong><small>{row.contractor_name}</small></> },
-        { title: 'Equipment', render: row => `${row.line_count} requested items` },
-        { title: 'Response', render: row => <><Status value={row.status} /><small>{row.responded_count} of {row.line_count} items answered</small></> },
-        { title: 'Deadline', render: row => date(row.deadline) },
-        { title: '', render: row => <Link className="button secondary" href={`/marketplace/requests/${row.id}`}>View Request</Link> },
-      ]} />}</div>
+      <div className="v2-content"><ErrorNotice error={records.error} />{records.loading ? <Loading /> : !rows.length ? <Empty title="Nothing here yet">{role === 'customer' ? 'Create a project or choose another filter.' : 'New invitations appear here when sent to your organization.'}</Empty> : <div className="record-cards">
+        {rows.map(row => role === 'customer' ? <RecordCard key={row.id} title={row.name}
+          href={row.status === 'DRAFT' ? `/marketplace/new?draft=${row.id}` : `/marketplace/projects/${row.id}`}
+          status={row.status} eyebrow={row.category} subtitle={row.location}
+          meta={[
+            { label: 'Plant capacity', value: `${row.ac_mw} MW AC` },
+            { label: 'Project budget', value: `${money(row.budget_min_inr)} – ${money(row.budget_max_inr)}` },
+            { label: 'Created', value: date(row.created_at) },
+            { label: 'Contractor bids', value: row.bids_received || 0 },
+            { label: 'Bid deadline', value: row.tender_deadline ? instant(row.tender_deadline) : 'RFQ not issued' },
+          ]}
+          progress={row.contractor_count > 0 ? { label: 'Contractor responses', current: row.responded_count || 0, total: row.contractor_count } : undefined}>
+          <span className="muted small">Simulated project</span>
+          <Link className="button primary" href={row.status === 'DRAFT' ? `/marketplace/new?draft=${row.id}` : `/marketplace/projects/${row.id}`}>
+            {row.status === 'DRAFT' ? 'Continue Planning' : 'View Project'}
+          </Link>
+        </RecordCard> : role === 'contractor' ? <RecordCard key={row.id} title={row.project?.name || 'Project invitation'}
+          href={`/marketplace/invitations/${row.id}`} status={row.status} eyebrow={row.project?.category}
+          subtitle={row.project?.customer_name}
+          meta={[
+            { label: 'Project site', value: row.project?.location || 'Not recorded' },
+            { label: 'Plant capacity', value: `${row.project?.ac_mw} MW AC` },
+            { label: 'Customer budget', value: `${money(row.project?.budget_min_inr)} – ${money(row.project?.budget_max_inr)}` },
+            { label: 'Completion target', value: date(row.project?.target_completion_date) },
+            { label: row.status === 'PENDING' ? 'Prepare by' : 'Accept by', value: instant(row.status === 'PENDING' ? row.supplier_deadline : row.acceptance_deadline) },
+          ]}>
+          <span className="muted small">{row.status === 'SOURCING' ? 'Supplier sourcing in progress' : 'Invited to review'}</span>
+          <Link className="button primary" href={`/marketplace/invitations/${row.id}`}>{row.status === 'SOURCING' ? 'Continue Sourcing' : 'View Project'}</Link>
+        </RecordCard> : <RecordCard key={row.id} title={row.project_name || 'Supplier request'}
+          href={`/marketplace/requests/${row.id}`} status={row.status} eyebrow="Equipment request" subtitle={row.contractor_name}
+          meta={[
+            { label: 'Requested equipment', value: `${row.line_count} items` },
+            { label: 'Response deadline', value: instant(row.deadline) },
+          ]} progress={{ label: 'Items answered', current: row.responded_count, total: row.line_count }}>
+          <span className="muted small">Preliminary supplier RFQ</span>
+          <Link className="button primary" href={`/marketplace/requests/${row.id}`}>View Request</Link>
+        </RecordCard>)}
+      </div>}</div>
     </Section>
   </>;
 }

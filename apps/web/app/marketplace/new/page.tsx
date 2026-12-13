@@ -5,13 +5,15 @@ import { useRouter } from 'next/navigation';
 import { Shell } from '../../../components/shell';
 import { useAuth } from '../../../components/auth';
 import { useRecords } from '../../../components/data';
+import { PairedRange } from '../../../components/paired-range';
 import { Empty, ErrorNotice, Field, Loading, Section, Table } from '../../../components/ui';
 import { command, money } from '../../../lib/api';
 import { decimalSub } from '../../../lib/format';
 import {
   DEFAULT_PRIORITIES, PRIORITY_KEYS, PROVISION_KEYS, ZERO_PROVISIONS,
-  fitProvisions, normalizeFinancialLimits, overLimitProvisions, parsePaise, provisionMaximum,
-  redistributePriority, rupeesFromPaise, setProvision, sliderBudget,
+  fitProvisions, monetarySliderStep, normalizeFinancialLimits, overLimitProvisions, parsePaise,
+  parsePriority, provisionMaximum, redistributePriority, rupeesFromPaise, setProvision,
+  sliderBudget, snapMonetarySlider,
   type PriorityWeights, type Provisions,
 } from '../../../lib/v2-planning';
 
@@ -43,6 +45,7 @@ function CreateProject() {
   const [choice, setChoice] = useState('');
   const [maxBudget, setMaxBudget] = useState('');
   const [weights, setWeights] = useState<PriorityWeights>({ ...DEFAULT_PRIORITIES });
+  const [priorityReset, setPriorityReset] = useState(0);
   const [provisions, setProvisions] = useState<Provisions>({ ...ZERO_PROVISIONS });
   const [stage, setStage] = useState<Stage>(0);
   const [draftId, setDraftId] = useState('');
@@ -63,6 +66,7 @@ function CreateProject() {
   const provisionBudget = sliderBudget(maxBudget);
   const fullBudget = parsePaise(maxBudget);
   const provisionTotal = PROVISION_KEYS.reduce((total, key) => total + provisions[key], 0);
+  const dragIncrement = monetarySliderStep(fullBudget ?? 0);
   const policyExcess = fullBudget === null ? [] : overLimitProvisions(provisions, fullBudget, financialLimits);
   const materialAvailable = decimalSub(maxBudget || '0', rupeesFromPaise(provisionTotal));
   const bomEstimate = project?.bom?.data?.estimated_total_inr;
@@ -159,7 +163,13 @@ function CreateProject() {
 
   function nextDetails() {
     const form = formRef.current;
-    if (!form || !form.reportValidity()) return;
+    if (!form) return;
+    // A temporarily invalid manual priority belongs to the next step; do not trap
+    // someone on Project Details when they return to correct that input.
+    for (const control of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      '[data-project-details] input, [data-project-details] select, [data-project-details] textarea')) {
+      if (!control.reportValidity()) return;
+    }
     const data = new FormData(form);
     const start = String(data.get('planned_start_date') || '');
     const finish = String(data.get('target_completion_date') || '');
@@ -258,7 +268,7 @@ function CreateProject() {
     {(!urlReady || !hydrated || categories.loading || financialPolicy.loading) && <Loading />}
     <form ref={formRef} onSubmit={savePlanning} onChange={() => setDirty(true)} className="v2-form"
       hidden={!urlReady || !hydrated || financialPolicy.loading || stage > 1}>
-      <section className="panel v2-content v2-stage" hidden={stage !== 0}>
+      <section className="panel v2-content v2-stage" data-project-details hidden={stage !== 0}>
         <h2>Project brief</h2><div className="v2-grid">
           <Field label="Project name"><input name="name" required minLength={3} maxLength={200} /></Field>
           <Field label="Category"><select name="category_id" value={selected?.id || ''} required onChange={event => {
@@ -294,26 +304,40 @@ function CreateProject() {
         <h2>Customer priorities and planning provisions</h2>
         <p className="muted">Your priorities guide contractor and supplier evaluation. Planning provisions reserve part of your ceiling; actual fees and works come from bids.</p>
         <div className="v2-slider-list">
-          {PRIORITY_KEYS.map(key => <label className="v2-slider-row" key={key}><span>{PRIORITY_LABELS[key]}</span>
-            <input type="range" min="0" max="100" step="1" value={weights[key]}
-              onChange={event => { setWeights(current => redistributePriority(current, key, Number(event.target.value))); setDirty(true); }}
-              aria-label={PRIORITY_LABELS[key] + ' priority'} />
-            <output>{weights[key]}%</output></label>)}
+          {PRIORITY_KEYS.map(key => <PairedRange key={key + ':' + priorityReset} label={PRIORITY_LABELS[key]}
+            sliderLabel={PRIORITY_LABELS[key] + ' priority'} inputLabel={PRIORITY_LABELS[key] + ' priority percentage'}
+            value={weights[key]} maximum={100} suffix="%" disabled={stage !== 1}
+            parseInput={parsePriority} validateInput={() => null}
+            onCommit={amount => { setWeights(current => redistributePriority(current, key, amount)); setDirty(true); }}
+            onSlide={amount => { setWeights(current => redistributePriority(current, key, amount)); setDirty(true); }}
+            onDraftChange={() => setDirty(true)} />)}
         </div>
         <div className="v2-slider-footer"><strong>Total priority: {PRIORITY_KEYS.reduce((sum, key) => sum + weights[key], 0)}%</strong>
-          <button type="button" className="button secondary" onClick={() => { setWeights({ ...DEFAULT_PRIORITIES }); setDirty(true); }}>Reset to Default</button></div>
-        <h3>Cost provisions</h3><p className="muted">Move each slider to assign rupees and paise. The available range adjusts to keep a positive material allowance.</p>
+          <button type="button" className="button secondary" onClick={() => { setWeights({ ...DEFAULT_PRIORITIES }); setPriorityReset(current => current + 1); setDirty(true); }}>Reset to Default</button></div>
+        <h3>Cost provisions</h3><p className="muted">Drag in {money(rupeesFromPaise(dragIncrement))} steps or enter an exact amount. Keep a positive material allowance.</p>
         {policyExcess.length > 0 && <p className="notice">This saved draft exceeds the current limit for {policyExcess.map(key => PROVISION_LABELS[key]).join(', ')}. Adjust these provisions before saving.</p>}
         <div className="v2-slider-list">
-          {PROVISION_KEYS.map(key => <label className="v2-slider-row" key={key}><span>{PROVISION_LABELS[key]}</span>
-            <input type="range" min="0" max={provisionBudget === null ? '0' : rupeesFromPaise(Math.max(provisions[key], provisionMaximum(provisions, key, provisionBudget, financialLimits)))}
-              step="0.01" value={rupeesFromPaise(provisions[key])} disabled={provisionBudget === null || provisionBudget === 0 || financialPolicy.loading || Boolean(financialPolicy.error)}
-              onChange={event => {
-                const amount = parsePaise(event.target.value);
-                if (provisionBudget !== null && amount !== null) setProvisions(current => setProvision(current, key, amount, provisionBudget, financialLimits));
-                setDirty(true);
-              }} aria-label={PROVISION_LABELS[key]} />
-            <output>{money(rupeesFromPaise(provisions[key]))}</output></label>)}
+          {PROVISION_KEYS.map(key => {
+            const maximum = provisionBudget === null ? 0 : provisionMaximum(provisions, key, provisionBudget, financialLimits, fullBudget ?? provisionBudget);
+            const update = (amount: number, dragging: boolean) => {
+              if (provisionBudget === null) return;
+              setProvisions(current => {
+                const cap = provisionMaximum(current, key, provisionBudget, financialLimits, fullBudget ?? provisionBudget);
+                return setProvision(current, key, dragging ? snapMonetarySlider(amount, dragIncrement, cap) : amount,
+                  provisionBudget, financialLimits, fullBudget ?? provisionBudget);
+              });
+              setDirty(true);
+            };
+            return <PairedRange key={key} label={PROVISION_LABELS[key]} sliderLabel={PROVISION_LABELS[key]}
+              inputLabel={PROVISION_LABELS[key] + ' amount (INR)'} value={provisions[key]} maximum={maximum}
+              prefix="₹" rangeStep="any" keyboardStep={dragIncrement} formatInput={rupeesFromPaise}
+              formatted={money(rupeesFromPaise(provisions[key]))}
+              disabled={stage !== 1 || provisionBudget === null || provisionBudget === 0 || financialPolicy.loading || Boolean(financialPolicy.error)}
+              parseInput={parsePaise} validateInput={amount => amount > maximum
+                ? 'Enter an amount up to ' + money(rupeesFromPaise(maximum)) + ' within the budget and provision limit.' : null}
+              onCommit={amount => update(amount, false)} onSlide={amount => update(amount, true)}
+              onDraftChange={() => setDirty(true)} />;
+          })}
         </div>
         <div className="v2-budget-breakdown" aria-live="polite">
           <div><span>Total project budget</span><strong>{money(maxBudget)}</strong></div>
@@ -420,7 +444,7 @@ function FinalizeProject({ id, detail, stage, onStage, onBomDirty, bomDirty, onS
       <Section title="Planning bill of materials" eyebrow="Step 3 · review estimated quantities"><div className="v2-content">
         <p className="muted">These are planning estimates. Review quantities, dates and catalog specifications before inviting contractors.</p>
         <form key={project.bom?.id} onSubmit={saveBom} onChange={() => onBomDirty(true)} className="v2-form">
-          <div className="table-scroll"><table><thead><tr><th>Equipment</th><th>Specification</th><th>Quantity</th><th>Required by</th><th>Remove</th></tr></thead>
+          <div className="table-scroll bom-table"><table><thead><tr><th>Equipment</th><th>Specification</th><th>Quantity</th><th>Required by</th><th>Remove</th></tr></thead>
             <tbody>{lines.map((line: Record<string, string>) => {
               const variants = catalog.rows.filter((item: Record<string, string>) => item.group_name === line.group_name &&
                 !lines.some((current: Record<string, string>) => current.item_id === item.item_id));

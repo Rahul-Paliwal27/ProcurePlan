@@ -4,6 +4,14 @@ export type PriorityKey = typeof PRIORITY_KEYS[number];
 export type PriorityWeights = Record<PriorityKey, number>;
 export const DEFAULT_PRIORITIES: PriorityWeights = { cost: 40, quality: 30, schedule: 20, risk: 10 };
 
+/** Manual percentage drafts are committed only as whole values in the supported range. */
+export function parsePriority(value: string): number | null {
+  const text = value.trim();
+  if (!/^\d{1,3}$/.test(text)) return null;
+  const result = Number(text);
+  return result <= 100 ? result : null;
+}
+
 const integer = (value: number, max: number) => Number.isFinite(value)
   ? Math.max(0, Math.min(max, Math.round(value))) : 0;
 
@@ -64,6 +72,25 @@ export function rupeesFromPaise(paise: number): string {
   return String(Math.floor(paise / 100)) + '.' + String(paise % 100).padStart(2, '0');
 }
 
+/** Sensible drag increments; exact manual amounts are never passed through this function. */
+export function monetarySliderStep(budget: number): number {
+  if (budget < 10_000) return 1;
+  if (budget < 100_000) return 100;
+  if (budget < 10_000_000) return 1_000;
+  if (budget < 100_000_000) return 100_000;
+  if (budget < 1_000_000_000) return 500_000;
+  return 1_000_000;
+}
+
+/** Round a drag request to the nearest sensible increment without crossing its active cap. */
+export function snapMonetarySlider(requested: number, increment: number, maximum: number): number {
+  if (!Number.isFinite(requested) || !Number.isSafeInteger(increment) || increment <= 0 ||
+      !Number.isSafeInteger(maximum) || maximum <= 0) return 0;
+  if (requested >= maximum) return maximum;
+  const snapped = Math.round(Math.max(0, requested) / increment) * increment;
+  return Math.min(maximum, snapped);
+}
+
 /** Reserve at least one paise for materials, as the API requires. */
 export function sliderBudget(value: string): number | null {
   const budget = parsePaise(value);
@@ -71,15 +98,15 @@ export function sliderBudget(value: string): number | null {
 }
 
 export function provisionMaximum(current: Provisions, changed: ProvisionKey, budget: number,
-  limits: FinancialLimits = DEFAULT_FINANCIAL_LIMITS): number {
+  limits: FinancialLimits = DEFAULT_FINANCIAL_LIMITS, policyBudget = budget): number {
   const others = PROVISION_KEYS.filter(key => key !== changed).reduce((sum, key) => sum + current[key], 0);
-  const cap = Number(BigInt(budget) * BigInt(integer(limits[changed], 100)) / 100n);
+  const cap = Number(BigInt(policyBudget) * BigInt(integer(limits[changed], 100)) / 100n);
   return Math.max(0, Math.min(cap, budget - others));
 }
 
 export function setProvision(current: Provisions, changed: ProvisionKey, requested: number, budget: number,
-  limits: FinancialLimits = DEFAULT_FINANCIAL_LIMITS): Provisions {
-  return { ...current, [changed]: integer(requested, provisionMaximum(current, changed, budget, limits)) };
+  limits: FinancialLimits = DEFAULT_FINANCIAL_LIMITS, policyBudget = budget): Provisions {
+  return { ...current, [changed]: integer(requested, provisionMaximum(current, changed, budget, limits, policyBudget)) };
 }
 
 /** Validate a saved draft against a policy that may have changed since it was last edited. */

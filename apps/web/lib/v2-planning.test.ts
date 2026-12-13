@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   DEFAULT_PRIORITIES, fitProvisions, normalizeFinancialLimits, overLimitProvisions,
-  parsePaise, provisionMaximum, redistributePriority, rupeesFromPaise, setProvision,
-  sliderBudget, type PriorityWeights,
+  monetarySliderStep, parsePaise, parsePriority, provisionMaximum, redistributePriority,
+  rupeesFromPaise, setProvision, sliderBudget, snapMonetarySlider, type PriorityWeights,
 } from './v2-planning.ts';
 
 function exactHundred(weights: PriorityWeights) {
@@ -55,4 +55,44 @@ test('server financial caps constrain each slider and flag a draft saved under a
   assert.deepEqual(overLimitProvisions({ works: 600_001, fee: 150_000, contingency: 100_000 }, budget, limits), ['works']);
   assert.deepEqual(normalizeFinancialLimits({ works: 60, fee: 150, contingency: 10 }),
     { works: 100, fee: 100, contingency: 100 });
+});
+
+test('manual percentage drafts require valid integers and preserve zero and 100 boundaries', () => {
+  for (const raw of ['', ' ', '-1', '101', '47.5', '1e2', 'not a number']) assert.equal(parsePriority(raw), null);
+  assert.equal(parsePriority('0'), 0);
+  assert.equal(parsePriority('100'), 100);
+  assert.equal(parsePriority(' 47 '), 47);
+  assert.deepEqual(redistributePriority(DEFAULT_PRIORITIES, 'cost', parsePriority('47')!),
+    { cost: 47, quality: 26, schedule: 18, risk: 9 });
+  assert.deepEqual(redistributePriority(DEFAULT_PRIORITIES, 'cost', parsePriority('100')!),
+    { cost: 100, quality: 0, schedule: 0, risk: 0 });
+  exactHundred(redistributePriority({ cost: 100, quality: 0, schedule: 0, risk: 0 }, 'cost', 0));
+});
+
+test('manual monetary input keeps exact paise while drag actions use budget-dependent increments', () => {
+  const budget = parsePaise('100000000.00')!;
+  const precise = parsePaise('566157.76')!;
+  const current = { works: 0, fee: 0, contingency: 0 };
+  const saved = setProvision(current, 'works', precise, budget - 1);
+  assert.equal(rupeesFromPaise(saved.works), '566157.76');
+  assert.equal(monetarySliderStep(parsePaise('500000')!), parsePaise('1000'));
+  assert.equal(monetarySliderStep(parsePaise('5000000')!), parsePaise('5000'));
+  assert.equal(monetarySliderStep(budget), parsePaise('10000'));
+  assert.equal(snapMonetarySlider(precise, monetarySliderStep(budget), budget - 1), parsePaise('570000'));
+  assert.equal(snapMonetarySlider(budget, 1_000_000, budget - 1), budget - 1);
+  for (const raw of ['', '-1', '1.001', '1e6', 'Infinity', '9007199254740992']) assert.equal(parsePaise(raw), null);
+});
+
+test('a policy cap uses the complete project budget while combined provisions retain a material allowance', () => {
+  const fullBudget = parsePaise('1000.00')!;
+  const available = sliderBudget('1000.00')!;
+  const limits = { works: 60, fee: 100, contingency: 100 };
+  const starting = { works: 0, fee: 0, contingency: 0 };
+  assert.equal(provisionMaximum(starting, 'works', available, limits, fullBudget), parsePaise('600.00'));
+  const works = setProvision(starting, 'works', parsePaise('600.00')!, available, limits, fullBudget);
+  assert.equal(rupeesFromPaise(works.works), '600.00');
+  assert.equal(provisionMaximum(works, 'fee', available, limits, fullBudget), parsePaise('399.99'));
+  const filled = setProvision(works, 'fee', parsePaise('400.00')!, available, limits, fullBudget);
+  assert.equal(rupeesFromPaise(filled.fee), '399.99');
+  assert.equal(Object.values(filled).reduce((sum, value) => sum + value, 0), fullBudget - 1);
 });

@@ -1,5 +1,11 @@
 # ProcurePlan Solar handoff - 14 October 2026
 
+## PDF exports and interface handoff - 14 December 2026
+
+Branch `feat/procureplan-v2-marketplace` retains the existing application and PostgreSQL data. The completed local Compose application runs at `http://localhost:3140/login`; the final production build and health/readiness/root smoke passed. The current continuation adds synchronized manual/range priorities and exact monetary provisions, saved private BOM PDFs, valid current allocation reports and immutable PDF history, four public role cards with server membership checks, and a shared professional navy/teal interface. See `docs/PDF_EXPORTS_UI.md` for architecture, changed files and local artifact paths; EV-28 contains executed verification and boundaries.
+
+No migration was needed: exports use the existing immutable Note model/trigger and audit mechanism, and role intent uses existing memberships/sessions. No saved projects, identities, notifications or released PO terms were reset. The supplied package, credentials, sample PDFs, screenshots and disposable verification databases remain private. No merge, public deployment or real commercial commitment is authorized by this work. The original source requirement wording/IDs and previously open first-use, cross-project concurrency, remote CI and hosting checks remain open.
+
 ## Targeted V2 workflow handoff - 13 December 2026
 
 The current branch remains `feat/procureplan-v2-marketplace`. Local Docker Compose runs PostgreSQL, FastAPI, worker, Next.js and the same-origin proxy at `http://localhost:3140/login`; the latest local health/ready/login smoke passed. The development database was backed up privately to `.runtime/procureplan_dev_pre_targeted_v2.dump` before the additive activity-progress migration. The simulated Punjab demo updater changed 83 existing profile home fields idempotently without changing account IDs, emails or passwords. The supplied pack, credentials, backups and screenshots remain ignored and private. Do not merge, deploy or issue real invitations or commitments.

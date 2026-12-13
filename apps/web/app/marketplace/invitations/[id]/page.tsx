@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { Shell } from '../../../../components/shell';
 import { useAuth } from '../../../../components/auth';
 import { useRecords } from '../../../../components/data';
+import { DownloadAction, PrivateDocumentHistory } from '../../../../components/document-download';
+import { CoverageMeter, WorkflowStepper } from '../../../../components/workflow-ui';
 import { Empty, ErrorNotice, Loading, Section, Status, Table } from '../../../../components/ui';
 import { command, date, instant, money } from '../../../../lib/api';
 
@@ -139,7 +141,7 @@ function Invitation({ id }: { id: string }) {
   });
 
   function changeStage(next: number) {
-    if (next < 1 || next > maxStage || next === stage) return;
+    if (busy || next < 1 || next > maxStage || next === stage) return;
     manuallyNavigatedRef.current = true;
     setStage(next);
   }
@@ -226,11 +228,11 @@ function Invitation({ id }: { id: string }) {
     {project.awarded_contractor_org_id === identity?.active_membership?.org_id && <Section title="Selected contractor"><div className="v2-content"><p>Your organization was selected for this simulated project.</p><Link className="button primary" href={`/marketplace/projects/${project.id}/execution`}>Open Project Execution</Link></div></Section>}
     {status === 'NOT_SELECTED' && <div className="notice">Another contractor was selected. Your submitted bid remains in project history.</div>}
     {status === 'DECLINED' && <div className="notice">This invitation was declined. The record remains available for review.</div>}
-    <nav aria-label="Contractor invitation stages" style={{ display: 'flex', gap: 8, overflowX: 'auto', padding: '8px 0 20px' }}>
-      {stages.map((name, index) => <button key={name} type="button" className={`button small ${stage === index + 1 ? 'primary' : 'secondary'}`}
-        aria-current={stage === index + 1 ? 'step' : undefined} disabled={index + 1 > maxStage}
-        onClick={() => changeStage(index + 1)}>{index + 1}. {name}</button>)}
-    </nav>
+    <WorkflowStepper steps={stages} current={stage} availableThrough={maxStage} busy={busy}
+      completed={[...(proposal ? [1] : []), ...(proposal && !proposalDirty ? [2] : []),
+        ...(relatedRequests.length ? [3, 4] : []), ...(ready?.allocation_current ? [5] : []),
+        ...(['ACCEPTED', 'BID_SUBMITTED'].includes(status) || item.bid ? [6] : []), ...(item.bid ? [7] : [])]}
+      onChange={changeStage} />
 
     {stage === 1 && <>
       <Section title="Project brief" eyebrow="Review before preparing"><div className="v2-content">
@@ -261,11 +263,11 @@ function Invitation({ id }: { id: string }) {
       </div></Section>
     </>}
 
-    {maxStage >= 2 && <div style={{ display: stage === 2 ? undefined : 'none' }}><Section title="Prepare your private proposal" eyebrow="Contractor BOM"><div className="v2-content">
-      <p className="muted">Preparing created a private copy; it did not formally accept the invitation. Required customer lines must remain. A revision makes existing requests and allocations stale.</p>
+    {maxStage >= 2 && <div style={{ display: stage === 2 ? undefined : 'none' }}><Section title="Prepare your private proposal" eyebrow="Your project materials" className="proposal-panel"><div className="v2-content">
+      <div className="document-toolbar"><p className="muted">Review your project materials. Required customer lines remain in the proposal.</p><Status value={proposalDirty ? 'Unsaved changes' : 'Saved revision'} /></div>
       <ErrorNotice error={catalog.error} />
       <form key={proposal?.id} onChangeCapture={() => setProposalDirty(true)} onSubmit={editProposal}>
-        <div className="table-scroll"><table><thead><tr><th>Equipment</th><th>Specification</th><th>Quantity</th><th>Required by</th><th>Supplier criteria</th><th>Remove own addition</th></tr></thead><tbody>
+        <div className="table-scroll bom-table"><table><thead><tr><th>Equipment</th><th>Specification</th><th>Quantity</th><th>Required by</th><th>Supplier criteria</th><th>Remove own addition</th></tr></thead><tbody>
           {lines.map(line => <tr key={line.id}><td>{line.item_name}</td><td>{line.specification}</td>
             <td><input aria-label={`${line.item_name} quantity`} name={`quantity:${line.id}`} type="number" step="0.0001" min="0.0001" defaultValue={line.quantity} required /> {line.unit}</td>
             <td><input aria-label={`${line.item_name} required by`} name={`date:${line.id}`} type="date" defaultValue={line.required_by} required /></td>
@@ -275,7 +277,9 @@ function Invitation({ id }: { id: string }) {
         <div className="v2-grid"><label className="field"><span>Add catalog item</span><select name="add_item" defaultValue=""><option value="">No new item</option>{catalog.rows.filter(sku => !lines.some(line => line.item_id === sku.item_id)).map(sku => <option key={sku.item_id} value={sku.item_id}>{sku.item_name} · {sku.unit}</option>)}</select></label>
           <label className="field"><span>New item quantity</span><input name="add_quantity" type="number" step="0.0001" min="0.0001" defaultValue="1" /></label>
           <label className="field"><span>New item required by</span><input name="add_date" type="date" defaultValue={project.target_completion_date} /></label></div>
-        <div className="v2-actions"><label className="field"><span>Reason for revision</span><input name="reason" minLength={5} defaultValue="Revise contractor proposal" required /></label><button className="button secondary" disabled={busy || project.status !== 'TENDER_OPEN'}>Save proposal version</button></div>
+        <div className="v2-actions"><label className="field"><span>Reason for revision</span><input name="reason" minLength={5} defaultValue="Revise contractor proposal" required /></label><button className="button primary" disabled={busy || project.status !== 'TENDER_OPEN'}>Save proposal version</button>
+          <DownloadAction path={`/v2/invitations/${id}/exports/bom.pdf?proposal_version=${proposal?.version}`} disabled={busy || proposalDirty}>Download BOM PDF</DownloadAction></div>
+        {proposalDirty && <p className="muted">Save your proposal changes before downloading its current BOM.</p>}
       </form>
       {status === 'SOURCING' && <div className="v2-actions"><button className="button secondary" disabled={busy} onClick={() => void decline()}>Withdraw before acceptance</button></div>}
     </div></Section></div>}
@@ -307,7 +311,9 @@ function Invitation({ id }: { id: string }) {
 
     {stage === 5 && <Section title="Verify coverage and allocate" eyebrow="Confirmed supplier quotes"><div className="v2-content">
       <ErrorNotice error={readiness.error} />{readiness.loading ? <Loading /> : ready ? <>
-        <p className="v2-readiness"><strong>{ready.covered_lines}/{ready.total_lines} lines covered</strong> · {ready.counts?.pending || 0} pending · {ready.counts?.alternative || 0} alternatives · {ready.counts?.declined || 0} declined · {ready.counts?.expired || 0} expired</p>
+        <CoverageMeter covered={ready.covered_lines} total={ready.total_lines} pending={ready.counts?.pending || 0}
+          declined={ready.counts?.declined || 0} missing={ready.missing_line_ids?.length || 0} />
+        {(ready.counts?.alternative > 0 || ready.counts?.expired > 0) && <p className="muted">{ready.counts?.alternative || 0} alternative responses · {ready.counts?.expired || 0} expired or invalid confirmations</p>}
         {ready.missing_line_ids?.length > 0 && <p className="notice">Still missing full current confirmations for: {ready.missing_line_ids.map((lineId: string) => lines.find(line => line.id === lineId)?.item_name || lineId).join(', ')}. Request more suppliers or wait for a response.</p>}
         {ready.allocation_id && <p><strong>Allocation:</strong> {ready.allocation_current ? 'Current and feasible' : `Needs rebuilding: ${ready.allocation_reason || 'inputs changed'}`}</p>}
         <div className="v2-actions"><button type="button" className="button secondary" disabled={busy || proposalDirty || !['SOURCING', 'ACCEPTED'].includes(status) || ready.covered_lines !== ready.total_lines} onClick={() => void mutate(`/v2/invitations/${id}/allocation`, {}, 'POST', 6)}>Build feasible allocation</button>
@@ -315,11 +321,16 @@ function Invitation({ id }: { id: string }) {
       </> : <Empty title="Readiness unavailable" />}
     </div></Section>}
 
-    {stage === 6 && <Section title="Formal contractor acceptance" eyebrow="After supplier confirmation"><div className="v2-content">
-      <p>This is the explicit acceptance of the simulated invitation. It is available only after every mandatory BOM line has a current feasible supplier allocation.</p>
+    {stage === 6 && <Section title="Formal contractor acceptance" eyebrow="After supplier confirmation" className="acceptance-panel"><div className="v2-content">
+      <p className="muted">Download your sourcing report and formally accept when every required line has a current feasible allocation.</p>
       <ErrorNotice error={readiness.error} />
-      {ready && <p className="v2-readiness"><strong>{ready.covered_lines}/{ready.total_lines} lines covered</strong> · Allocation {ready.allocation_current ? 'current' : 'not current'} · Acceptance deadline {instant(deadlines.acceptance_deadline)}</p>}
+      {ready && <><CoverageMeter covered={ready.covered_lines} total={ready.total_lines} pending={ready.counts?.pending || 0}
+        declined={ready.counts?.declined || 0} missing={ready.missing_line_ids?.length || 0} />
+        <p className="muted">Allocation {ready.allocation_current ? 'current and feasible' : 'needs review'} · Accept by {instant(deadlines.acceptance_deadline)}</p></>}
       {ready && !ready.allocation_current && <p className="notice">{ready.allocation_reason || 'Build a feasible allocation before accepting.'}</p>}
+      <div className="v2-actions"><DownloadAction path={`/v2/invitations/${id}/exports/confirmation.pdf?proposal_version=${proposal?.version}&allocation_id=${ready?.allocation_id || ''}`}
+        disabled={busy || proposalDirty || !ready?.allocation_current || ready?.covered_lines !== ready?.total_lines}>Download Supplier Confirmation Report</DownloadAction></div>
+      {(!ready?.allocation_current || ready?.covered_lines !== ready?.total_lines) && <p className="muted">Complete supplier coverage and build an allocation to download the confirmation report.</p>}
       {status === 'SOURCING' ? <div className="v2-actions"><button type="button" className="button primary" disabled={busy || proposalDirty || !ready?.ready_to_accept || acceptanceClosed} onClick={() => void mutate(`/v2/invitations/${id}/respond`, { decision: 'ACCEPT' }, 'POST', 7)}>Accept Project and Proceed to Bid</button></div>
         : <p><Status value={status} /> {status === 'ACCEPTED' || status === 'BID_SUBMITTED' ? 'Formal acceptance is recorded.' : 'Acceptance is unavailable.'}</p>}
       {status === 'SOURCING' && !ready?.ready_to_accept && <p className="muted">Check missing confirmations, rebuild a stale allocation, or review the acceptance deadline.</p>}
@@ -350,9 +361,10 @@ function Invitation({ id }: { id: string }) {
           </form>}
       </div></Section>
     </div>}
+    {proposal && <PrivateDocumentHistory invitationId={id} />}
     <div className="v2-actions" style={{ justifyContent: 'space-between', marginBottom: 24 }}>
-      <button type="button" className="button secondary" disabled={stage <= 1} onClick={() => changeStage(stage - 1)}>← Back{stage > 1 ? ` to ${stages[stage - 2]}` : ''}</button>
-      {stage < maxStage && <button type="button" className="button secondary" onClick={() => changeStage(stage + 1)}>Next: {stages[stage]}</button>}
+      <button type="button" className="button secondary" disabled={busy || stage <= 1} onClick={() => changeStage(stage - 1)}>← Back{stage > 1 ? ` to ${stages[stage - 2]}` : ''}</button>
+      {stage < maxStage && <button type="button" className="button secondary" disabled={busy} onClick={() => changeStage(stage + 1)}>Next: {stages[stage]}</button>}
     </div>
   </>;
 }

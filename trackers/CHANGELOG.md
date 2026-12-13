@@ -1,5 +1,11 @@
 # Implementation change history
 
+## Exact editing, private PDFs and professional interface - 14 December 2026
+
+Paired sliders and manual fields now share committed priorities and exact paise, preserve temporary invalid drafts, enforce configured provision caps and retain the existing proportional exact-100 mechanism. Added contractor-only saved proposal BOM and current supplier-confirmation/allocation PDFs with immutable archived bytes, source snapshots, audit events and explicit stale/incomplete gates. Confirmation downloads do not accept projects. Included quotation charges are not counted twice. An expired acceptance window is reported accurately without extending acceptance.
+
+Four public role cards lead to one existing sign-in flow with active server-membership validation, safe local return links and preserved reset/logout behavior. A shared navy/teal theme refines cards, forms, procurement tables, step indicators, coverage, inbox, sidebar and Gantt presentation. Actual database records determine counts, status, progress and dates. Kept legacy workspaces and authorization; no schema migration or main database reset. Details, changed files and actual results are in `docs/PDF_EXPORTS_UI.md` and EV-28.
+
 ## Targeted V2 workflow and planning - 13 December 2026
 
 Kept the existing V2 branch and application. Customer project creation now uses five guided steps, four linked integer priority sliders that total 100%, budget provision sliders, a Punjab district/site selector and a PostgreSQL-backed resumable draft. Customer-only `GET /v2/planning-limits` exposes the same budget-relative works/fee/contingency caps that FastAPI enforces; the three whole-percent environment limits are documented in `infra/env.example` and passed through Compose. Tightened limits on a saved draft require a visible correction. The API validates the financial and location inputs, checks draft revisions and regenerates the catalog BOM only when a manual edit will not be overwritten. Planning provisions remain distinct from each contractor's actual bid components.

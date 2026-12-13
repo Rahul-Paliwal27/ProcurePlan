@@ -52,6 +52,19 @@ def main():
     def revision(client, project_id):
         return get(client, f"/projects/{project_id}")["revision"]
 
+    def exported_pdf(client, invitation_id, family):
+        response = client.get(f"/api/v1/v2/invitations/{invitation_id}/exports/{family}.pdf")
+        assert response.status_code == 200, response.text[:500]
+        assert response.headers["content-type"] == "application/pdf"
+        assert response.content.startswith(b"%PDF-") and len(response.content) > 1000
+        destination = os.environ.get("V2_EXPORT_ARTIFACTS_DIR")
+        if destination:
+            folder = Path(destination).resolve()
+            assert folder.is_relative_to(Path(".runtime").resolve())
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / f"sample-{family}-{response.headers['X-Report-Snapshot-ID']}.pdf").write_bytes(response.content)
+        return response
+
     try:
         for account in accounts:
             client = login(account)
@@ -167,6 +180,8 @@ def main():
             headers={"Idempotency-Key": str(uuid4())}))
         assert added_proposal["deviations"] == [{"line_id": available_sku, "change": "ADDED",
                                                   "reason": "Add proposal catalog item"}]
+        saved_bom_pdf = exported_pdf(contractor, invitation_id, "bom")
+        get(customer, f"/invitations/{invitation_id}/exports/bom.pdf", 403)
         check(contractor.patch(f"/api/v1/v2/invitations/{invitation_id}/proposal", json={
             "lines": proposal_edits[1:], "remove_ids": [proposal_edits[0]["id"], available_sku],
             "reason": "Attempt mandatory removal", "expected_revision": revision(contractor, project_id)},
@@ -176,6 +191,10 @@ def main():
             "reason": "Remove my optional addition", "expected_revision": revision(contractor, project_id)},
             headers={"Idempotency-Key": str(uuid4())}))
         assert not cleared_proposal["deviations"]
+        archived_bom = contractor.get(f"/api/v1/v2/invitations/{invitation_id}/exports/"
+                                     f"{saved_bom_pdf.headers['X-Report-Snapshot-ID']}.pdf")
+        assert archived_bom.content == saved_bom_pdf.content
+        assert archived_bom.headers["X-Report-Status"] == "Superseded archival snapshot"
         proposed_change = check(contractor.patch(f"/api/v1/v2/invitations/{invitation_id}/proposal", json={
             "lines": [{**line, "proposed_specification": "Optional higher rating for customer review"}
                       if index == 0 else line for index, line in enumerate(proposal_edits)],
@@ -224,6 +243,7 @@ def main():
         assert len(get(contractor, f"/invitations/{invitation_id}/matches")["requested_pairs"]) == len(chosen_pairs)
         before = get(contractor, f"/invitations/{invitation_id}/readiness")
         assert before["covered_lines"] == 0
+        get(contractor, f"/invitations/{invitation_id}/exports/confirmation.pdf", 409)
         post(contractor, f"/invitations/{invitation_id}/allocation",
              {"expected_revision": revision(contractor, project_id)}, 409)
         print(f"Supplier requests: {requested['group_count']} groups, {len(chosen_pairs)} lines")
@@ -263,12 +283,15 @@ def main():
         allocated = post(contractor, f"/invitations/{invitation_id}/allocation",
                          {"expected_revision": revision(contractor, project_id)})
         assert len(allocated["selected"]) == len(chosen_pairs)
+        exported_pdf(contractor, invitation_id, "confirmation")
+        assert get(contractor, f"/invitations/{invitation_id}")["invitation"]["status"] == "SOURCING"
         post(contractor, f"/invitations/{invitation_id}/bid",
              {"duration_days": 150, "terms": "Premature bid is forbidden",
               "expected_revision": revision(contractor, project_id)}, 409)
         accepted = post(contractor, f"/invitations/{invitation_id}/respond",
                         {"decision": "ACCEPT", "expected_revision": revision(contractor, project_id)})
         assert accepted["status"] == "ACCEPTED"
+        exported_pdf(contractor, invitation_id, "confirmation")
         bid = post(contractor, f"/invitations/{invitation_id}/bid",
                    {"duration_days": 150, "terms": "Simulated proposal; no external commitment.",
                     "works_inr": "130000", "contractor_fee_inr": "25000",
