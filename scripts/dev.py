@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import subprocess
 import sys
@@ -185,6 +186,7 @@ def main(argv=None):
             "down",
             "migrate",
             "seed-demo",
+            "seed-v2",
             "seed-completed",
             "test",
             "acceptance",
@@ -201,6 +203,10 @@ def main(argv=None):
     parser.add_argument("--path")
     parser.add_argument("--origin", default="http://localhost:3140")
     parser.add_argument("--email")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--pack")
+    parser.add_argument("--credentials-out")
+    parser.add_argument("--database-name")
     args = parser.parse_args(argv)
     os.chdir(ROOT)
     private_environment()
@@ -217,6 +223,21 @@ def main(argv=None):
             run([PYTHON, "-m", "alembic", "-c", "apps/api/alembic.ini", "upgrade", "head"])
         case "seed-demo":
             run([PYTHON, "scripts/seed.py"])
+        case "seed-v2":
+            command_args = [PYTHON, "scripts/import_v2_demo.py"]
+            if args.pack:
+                command_args += ["--pack", args.pack]
+            if args.credentials_out:
+                command_args += ["--credentials-out", args.credentials_out]
+            command_args += ["--dry-run" if args.dry_run else "--import"]
+            environment = os.environ.copy()
+            if args.database_name:
+                if not re.fullmatch(r"[a-z0-9_]{1,63}", args.database_name):
+                    raise ValueError("A test database name must use lowercase letters, digits or underscores")
+                target_url = environment["DATABASE_URL"].rsplit("/", 1)[0] + "/" + args.database_name
+                disposable(target_url, True)
+                environment["DATABASE_URL"] = target_url
+            run(command_args, env=environment)
         case "seed-completed":
             run([PYTHON, "scripts/seed_completed.py"])
         case "test":

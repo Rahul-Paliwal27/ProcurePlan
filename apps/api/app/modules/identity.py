@@ -22,6 +22,7 @@ from app.core.security import (
     require_role,
     reviewer,
     token_hash,
+    v2_project_access,
 )
 from app.models import (
     Audit,
@@ -656,6 +657,12 @@ def notifications(
         if project_ids
         else {}
     )
+    for project_id in project_ids - set(readable):
+        try:
+            related = v2_project_access(db, actor, project_id)
+            readable[project_id] = related.name
+        except HTTPException:
+            pass
     return {
         "notifications": [
             {**serialize(n), "event": events.get(n.outbox_id), "project_name": readable.get(n.project_id)} for n in rows

@@ -1,5 +1,6 @@
 .venv/
 .runtime/
+ProcurePlan_Solar_Codex_Pack/
 node_modules/
 .next/
 __pycache__/
