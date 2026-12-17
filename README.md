@@ -38,13 +38,13 @@ python scripts/dev.py smoke
 
 The first run downloads dependencies and Docker images, so it can take several minutes. `bootstrap` installs the Python and web packages and creates a private `.env` file. `seed-demo` creates local simulated accounts and projects. Run it once on a fresh setup; it preserves existing demo data on later runs.
 
-Open **http://localhost:3140/login**. The demo email addresses and generated password are in `.runtime/demo-credentials.json` on your laptop. Keep that file and `.env` private; neither belongs in Git.
+Open **http://localhost:3140/login**. The simulated demo email addresses and passwords are in `.runtime/demo-credentials.json`. The owner explicitly authorized publishing the demo credential JSON files. `.env`, generated environment files and other runtime artifacts remain excluded from Git.
 
 ### Revised V2 marketplace demo
 
 The new customer, contractor, supplier and observer marketplace uses the private `ProcurePlan_Solar_Codex_Pack` in this workspace. After `up` has applied migrations, run `python scripts/dev.py seed-v2`. This validates the pack and imports the simulated accounts, five categories, 42 equipment SKUs, 172 BOM rules, 25 contractor capabilities and 504 supplier offers. It checks all ten supplied sample projects but creates none as transactions. Repeating the import reuses existing rows. `python scripts/dev.py seed-v2 --dry-run` checks the files without writing.
 
-V2 credentials are in the `v2.accounts` section of ignored `.runtime/demo-credentials.json`. The pack, credentials and `.env` are ignored by Git and excluded from Docker build context. Sign in at **http://localhost:3140/login**. Customer accounts create projects and invite the top five eligible contractors; contractor accounts accept, source grouped supplier requests and submit quote-backed bids; supplier accounts explicitly confirm or decline lines; customers choose a contractor. The observer account sees only a paginated directory. All data and actions are simulated and local. No external invitation, purchase order or commitment is issued by V2.
+V2 credentials are in the `v2.accounts` section of `.runtime/demo-credentials.json`. The demo credentials are included at the owner's request; the supplied pack and actual `.env`/generated `*.env` files remain private. Dated `.runtime/*-credentials.json` and `v2-coverage/*/demo-credentials.json` files describe disposable verification databases that may no longer be running. Runtime artifacts and the supplied pack remain excluded from Docker build contexts. Sign in at **http://localhost:3140/login**. All data and actions are simulated and local.
 
 Existing projects remain on the legacy workflow. Their execution and delivery pages are separate; V2 currently ends at contractor selection. Details, verification and open limits are in [V2 marketplace handover](docs/V2_MARKETPLACE.md) and [V2 change traceability](trackers/V2_REQUIREMENTS_TRACEABILITY.md).
 

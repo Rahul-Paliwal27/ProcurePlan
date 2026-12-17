@@ -107,3 +107,11 @@ Manual priority edits commit integer percentages through the existing exact-100 
 Contractor BOM and supplier-confirmation exports read saved authorized records under the project lock. The confirmation report requires current full valid coverage and the existing feasible allocation; exporting does not accept an invitation or create a commitment. Selected totals use saved allocation amounts and do not add included charges twice. PDF bytes and sources are frozen in the existing immutable Note model and scoped to the owning contractor. An expired acceptance window is labelled accurately without extending that window. Archived documents retain their original bytes and generation-time status; history flags superseded sources. No new schema migration is required.
 
 Implementation, changed files, rendering details and honest verification boundaries are recorded in [PDF and interface handover](PDF_EXPORTS_UI.md) and EV-28. Original source requirement IDs, acceptance wording and unresolved participant/CI/hosting/concurrency checks remain unchanged.
+
+## D-27 - Owner-authorized demo credential publication
+
+Authority: the owner explicitly instructed: "THOSE ARE DEMO CREDENTIALS PUSH THEM..EXCEPT THE .ENV". Publish the nine existing simulated demo credential JSON files under `.runtime` on the feature branch. This supersedes earlier privacy wording for those demo login files only. The supplied academic package, reference copies, database dumps, screenshots, PDF samples and other runtime artifacts remain excluded.
+
+Git ignore rules allow the existing root demo/import/datestamped credential files and nested V2 coverage credential JSON files while excluding other runtime content. Root `.env`, generated `*.env` and `.env.*` files remain ignored. Read-only content review found no actual environment secret copies, real token/private-key patterns or raw session/reset credentials in the demo credential JSON files. No merge, public application deployment, account modification or real commercial commitment.
+
+Automatic approval review rejected an initial broader attempt to include the runtime archive/package because authorization explicitly covered demo credentials and the package had previously been marked private. The staged set was cleared and narrowed to those nine credential files and publication documentation before committing.

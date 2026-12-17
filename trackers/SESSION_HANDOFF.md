@@ -1,5 +1,9 @@
 # ProcurePlan Solar handoff - 14 October 2026
 
+## Owner-authorized demo credential publication
+
+The owner explicitly authorized pushing simulated demo credentials except `.env`. D-27 supersedes earlier privacy instructions for the nine existing `.runtime` demo credential JSON files only. They are versioned on `feat/procureplan-v2-marketplace`; dated coverage/isolation files describe disposable verification databases. Actual environment files, supplied package/reference copies and all other runtime artifacts remain ignored. No application behavior, database, account, migration, merge or deployment change. Automatic approval review rejected a broader archive/package publication, so the commit was narrowed before retrying.
+
 ## PDF exports and interface handoff - 14 December 2026
 
 Branch `feat/procureplan-v2-marketplace` retains the existing application and PostgreSQL data. The completed local Compose application runs at `http://localhost:3140/login`; the final production build and health/readiness/root smoke passed. The current continuation adds synchronized manual/range priorities and exact monetary provisions, saved private BOM PDFs, valid current allocation reports and immutable PDF history, four public role cards with server membership checks, and a shared professional navy/teal interface. See `docs/PDF_EXPORTS_UI.md` for architecture, changed files and local artifact paths; EV-28 contains executed verification and boundaries.

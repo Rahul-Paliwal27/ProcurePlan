@@ -1,5 +1,9 @@
 # Implementation change history
 
+## Owner-authorized demo credential publication
+
+Added the nine existing simulated demo credential JSON files at the owner's explicit request. Updated targeted Git ignore exceptions and current setup/handover wording. Root `.env`, generated environment files, supplied package/reference copies and other runtime artifacts remain excluded. No application or account changes; automatic approval review rejected the initial broader artifact scope and staging was narrowed to demo credentials before retrying.
+
 ## Exact editing, private PDFs and professional interface - 14 December 2026
 
 Paired sliders and manual fields now share committed priorities and exact paise, preserve temporary invalid drafts, enforce configured provision caps and retain the existing proportional exact-100 mechanism. Added contractor-only saved proposal BOM and current supplier-confirmation/allocation PDFs with immutable archived bytes, source snapshots, audit events and explicit stale/incomplete gates. Confirmation downloads do not accept projects. Included quotation charges are not counted twice. An expired acceptance window is reported accurately without extending acceptance.

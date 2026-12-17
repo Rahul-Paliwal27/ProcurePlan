@@ -85,9 +85,10 @@ captured 62 desktop/mobile screenshots, 48,897 text contrast samples with no fai
 no document overflow and no unexpected runtime/console/network errors. All four sign-in
 roles, wrong-role denial, private PDFs, stale reports, archive bytes and award/Gantt passed.
 
-Sample PDFs, rendered pages, screenshots and test credentials remain in ignored `.runtime/`.
-The supplied reference package and its credential files remain private. No public deployment
-or branch merge is part of this continuation.
+Sample PDFs, rendered pages and screenshots remain in ignored `.runtime/`. The owner
+subsequently authorized publishing the existing simulated demo credential JSON files
+(D-27). The supplied reference package, actual environment files and other runtime artifacts
+remain private. No public deployment or branch merge is part of this continuation.
 
 The browser journey used 28 disclosed API fixture writes and 26 setup logins; it entered
 one supplier quotation through the UI and supplied the remaining confirmations through
