@@ -1,5 +1,9 @@
 # ProcurePlan Solar handoff - 14 October 2026
 
+## Direct remote-clone audit handoff
+
+The working V2 source is `https://github.com/Rahul-Paliwal27/ProcurePlan` branch `feat/procureplan-v2-marketplace`; the GitHub fork-network parent has the older `main`. A direct remote clone at `121ee6a` passed fresh Docker startup, all five category/default browser checks, four-role workflows/private PDFs/award/Gantt and a separate complete API journey through 24 closed POs/32 receipt-inspection lines/Completed. See `docs/PORTABILITY_AUDIT.md` and EV-30 for exact counts, screenshots, source/fork checkpoint and honest boundaries. README now gives explicit fetch/fast-forward commands for laptops using forks. Actual `.env` and verification artifacts stay local. No main merge, volume reset or public deployment.
+
 ## Portable V2 setup handoff
 
 For another laptop, clone `feat/procureplan-v2-marketplace` explicitly and run `python scripts/dev.py start` with Docker Desktop and Python 3.10+. The tracked `fixtures/v2_demo` provides the complete importer input; the ignored original package and host Node/npm/uv installations are unnecessary for this route. Actual per-laptop V2 logins are exported to ignored `.runtime/local-credentials.json`. Existing `.env` and PostgreSQL records are retained by repeated startup. Git does not copy the current laptop's project history or uploads; use the separate operator backup/restore procedure when that state is required. D-28 and EV-29 record implementation and executed fresh-checkout verification. No merge, default-branch change or public deployment.

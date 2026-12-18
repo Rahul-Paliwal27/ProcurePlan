@@ -26,6 +26,33 @@ git pull --ff-only
 If downloading a ZIP from GitHub, select `feat/procureplan-v2-marketplace` before
 downloading and extract it before running the command below.
 
+### If this laptop cloned a fork
+
+Pulling from a fork does not fetch updates from the working source repository. Save local
+work first, then run these PowerShell commands to obtain the corrected feature branch
+directly from the working source repository, regardless of where `origin` points:
+
+```powershell
+git fetch https://github.com/Rahul-Paliwal27/ProcurePlan.git feat/procureplan-v2-marketplace
+git show-ref --verify --quiet refs/heads/feat/procureplan-v2-marketplace
+if ($LASTEXITCODE -eq 0) {
+    git switch feat/procureplan-v2-marketplace
+} else {
+    git switch -c feat/procureplan-v2-marketplace FETCH_HEAD
+}
+git pull --ff-only https://github.com/Rahul-Paliwal27/ProcurePlan.git feat/procureplan-v2-marketplace
+python scripts/dev.py start
+```
+
+If `--ff-only` reports diverged history, preserve that work and use a fresh clone
+from the working source repository instead of resetting or overwriting the fork. If this
+is your own fork and you want to publish the updated feature branch there too, run
+`git push origin feat/procureplan-v2-marketplace` after the successful fast-forward.
+
+The working source is `Rahul-Paliwal27/ProcurePlan`. Its GitHub fork-network parent,
+`VAMSIKRISHNA2325/ProcurePlan`, currently has the older `main` and should not be
+substituted for the source URL in these commands. See the [portability audit](docs/PORTABILITY_AUDIT.md).
+
 ## Start the platform
 
 Start Docker Desktop in Linux containers mode, open a terminal in this folder and run:
@@ -78,6 +105,10 @@ not copying `.runtime` or credentials alone.
 
 - **Docker connection error:** start Docker Desktop and wait until its engine is ready.
 - **Missing catalog/accounts:** confirm the working branch and run `python scripts/dev.py start`.
+- **Stale containers after pulling:** run `python scripts/dev.py start` again; it uses
+  `docker compose up --build` and waits for the rebuilt services, then reapplies
+  migrations and the idempotent V2 import. Restarting an old container alone does
+  not rebuild source changes.
 - **Wrong password/workspace:** use `v2.accounts` in `.runtime/local-credentials.json`
   and select the corresponding role card.
 - **Port already in use:** stop the other local service, or configure matching

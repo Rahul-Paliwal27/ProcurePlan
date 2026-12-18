@@ -21,7 +21,7 @@ from playwright.sync_api import expect, sync_playwright
 from pypdf import PdfReader
 
 ROOT = Path(__file__).resolve().parents[1]
-EVIDENCE = ROOT / ".runtime" / "pdfux-evidence"
+EVIDENCE = Path(os.environ.get("PROCUREPLAN_PDFUX_EVIDENCE", ROOT / ".runtime" / "pdfux-evidence")).resolve()
 BASE = os.environ.get("PROCUREPLAN_PDFUX_URL", "http://localhost:3142").rstrip("/")
 PHASE = os.environ.get("PROCUREPLAN_PDFUX_PHASE", "functional")
 
@@ -623,7 +623,10 @@ def auth_checks(journey, project_id, admin):
 
 def main():
     parsed = urlparse(BASE)
-    assert parsed.hostname in {"localhost", "127.0.0.1"} and parsed.port == 3142, "Use the isolated local verification stack"
+    isolated_port = int(os.environ.get("PROCUREPLAN_PDFUX_PORT", "3142"))
+    assert 1024 <= isolated_port <= 65535 and isolated_port not in {3000, 3140}
+    assert parsed.hostname in {"localhost", "127.0.0.1"} and parsed.port == isolated_port, "Use the isolated local verification stack"
+    assert EVIDENCE.is_relative_to((ROOT / ".runtime").resolve())
     credentials = Path(os.environ["PROCUREPLAN_PDFUX_CREDENTIALS"]).resolve()
     assert credentials.is_relative_to((ROOT / ".runtime").resolve())
     accounts = json.loads(credentials.read_text(encoding="utf-8"))["v2"]["accounts"]

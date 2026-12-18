@@ -1,5 +1,9 @@
 # Implementation change history
 
+## Comprehensive remote-clone portability audit
+
+Verified the already-pushed portable V2 runtime from an actual GitHub clone with new configuration/volumes. Added fork-aware Windows update instructions, a category/default browser check, reusable direct-remote setup verification and configurable isolated browser evidence/port settings. The audit traces authoritative category data and Docker/source coverage, distinguishes the working fork from its older GitHub parent and records actual browser/full post-award API evidence in EV-30. No procurement or schema changes were required.
+
 ## Portable V2 startup on another laptop
 
 Added the required canonical demo CSV/manifest fixture and made it the default importer source, removing the runtime dependency on the ignored private package. Added `python scripts/dev.py start` for standard-library Python plus Docker startup, migrations, idempotent V2/Punjab import and local credential export. Existing `.env`, database accounts and projects are preserved. Made the PostgreSQL host port configurable, documented the working feature branch and corrected the legacy-only setup instructions. Updated independent fixture oracles and the isolated PDF/browser runner to use tracked data. D-28 records the necessary-data publication scope; no original reference workbooks, backups or actual environment secrets are included.
