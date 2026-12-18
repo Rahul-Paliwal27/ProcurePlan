@@ -1,4 +1,4 @@
-"""Validate and idempotently import the private, simulated V2 directory/catalog.
+"""Validate and idempotently import the simulated V2 directory/catalog.
 
 The CSVs are canonical. Sample briefs and expected results are checked but are
 not imported as transactions. Never use this command on a production database.
@@ -37,7 +37,7 @@ from app.models import (  # noqa: E402
 )
 from app.v2_calculations import BOM_BASES, generate_bom, weights_from_percent  # noqa: E402
 
-DEFAULT_PACK = ROOT / "ProcurePlan_Solar_Codex_Pack"
+DEFAULT_PACK = ROOT / "fixtures" / "v2_demo"
 UNITS = {"each", "set", "m", "m2", "pair", "lot"}
 ROLES = {"customer", "contractor", "supplier", "observer"}
 
@@ -84,7 +84,7 @@ def unique(rows, field, table):
 def load_pack(pack: Path) -> dict[str, list[dict]]:
     base = pack.resolve()
     if not base.is_dir():
-        fail("Private V2 fixture pack is missing")
+        fail("V2 demo data directory is missing; restore fixtures/v2_demo or pass --pack PATH")
     manifest = json.loads((base / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("schema_version") != "procureplan-demo-v2.1" or manifest.get("simulated") is not True:
         fail("Unsupported or non-simulated V2 manifest")
@@ -92,7 +92,7 @@ def load_pack(pack: Path) -> dict[str, list[dict]]:
     for name, meta in manifest["tables"].items():
         path = (base / meta["file"]).resolve()
         if not path.is_relative_to(base) or not path.is_file():
-            fail(f"{name}: manifest file path is missing or outside the private pack")
+            fail(f"{name}: manifest file path is missing or outside the demo data directory")
         if hashlib.sha256(path.read_bytes()).hexdigest() != meta["sha256"]:
             fail(f"{name}: SHA-256 differs from the supplied manifest")
         with path.open(encoding="utf-8-sig", newline="") as handle:
@@ -530,7 +530,7 @@ def main(argv=None):
         "sample_projects_checked_only": len(data["sample_projects"]),
     }
     if args.dry_run:
-        print("V2 private pack validation passed; no database or credential files changed:", summary)
+        print("V2 simulated demo validation passed; no database or credential files changed:", summary)
         return 0
     counts = import_pack(data, args.credentials_out)
     print("V2 simulated directory/catalog import complete:", summary, counts)

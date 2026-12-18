@@ -1,5 +1,9 @@
 # Implementation change history
 
+## Portable V2 startup on another laptop
+
+Added the required canonical demo CSV/manifest fixture and made it the default importer source, removing the runtime dependency on the ignored private package. Added `python scripts/dev.py start` for standard-library Python plus Docker startup, migrations, idempotent V2/Punjab import and local credential export. Existing `.env`, database accounts and projects are preserved. Made the PostgreSQL host port configurable, documented the working feature branch and corrected the legacy-only setup instructions. Updated independent fixture oracles and the isolated PDF/browser runner to use tracked data. D-28 records the necessary-data publication scope; no original reference workbooks, backups or actual environment secrets are included.
+
 ## Owner-authorized demo credential publication
 
 Added the nine existing simulated demo credential JSON files at the owner's explicit request. Updated targeted Git ignore exceptions and current setup/handover wording. Root `.env`, generated environment files, supplied package/reference copies and other runtime artifacts remain excluded. No application or account changes; automatic approval review rejected the initial broader artifact scope and staging was narrowed to demo credentials before retrying.

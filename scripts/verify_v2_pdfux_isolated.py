@@ -24,8 +24,8 @@ sys.stderr.reconfigure(encoding="utf-8")
 def main():
     if os.environ.get("ENVIRONMENT") == "production":
         raise ValueError("PDF/UX verification requires a local non-production environment")
-    if not (ROOT / "ProcurePlan_Solar_Codex_Pack").is_dir():
-        raise ValueError("The private V2 pack is required for this isolated simulated fixture")
+    if not (ROOT / "fixtures" / "v2_demo" / "manifest.json").is_file():
+        raise ValueError("The tracked portable V2 fixture is required for this isolated simulated case")
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     project = "procureplan-pdfux-" + stamp
@@ -53,8 +53,6 @@ def main():
     image: procureplan-api:latest
     environment:
       DATABASE_URL: postgresql+psycopg://procureplan:${POSTGRES_PASSWORD}@postgres:5432/procureplan_pdfux_disposable
-    volumes:
-      - ../ProcurePlan_Solar_Codex_Pack:/app/ProcurePlan_Solar_Codex_Pack:ro
   worker:
     build: !reset null
     image: procureplan-api:latest
@@ -92,7 +90,7 @@ def main():
                 previous.read_text(encoding="utf-8"), encoding="utf-8")
     record = {"started_at": datetime.now(timezone.utc).isoformat(), "status": "RUNNING",
               "phase": phase, "origin": ORIGIN, "database": DATABASE, "compose_project": project,
-              "scope": "Fresh separate volumes/private simulated V2 pack; main application data preserved"}
+              "scope": "Fresh separate volumes/tracked simulated V2 fixture; main application data preserved"}
     try:
         record["source_commit"] = run(["git", "rev-parse", "HEAD"]).strip()
         record["working_changes"] = run(["git", "diff", "--name-only"]).splitlines()

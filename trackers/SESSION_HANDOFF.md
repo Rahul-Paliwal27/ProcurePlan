@@ -1,5 +1,9 @@
 # ProcurePlan Solar handoff - 14 October 2026
 
+## Portable V2 setup handoff
+
+For another laptop, clone `feat/procureplan-v2-marketplace` explicitly and run `python scripts/dev.py start` with Docker Desktop and Python 3.10+. The tracked `fixtures/v2_demo` provides the complete importer input; the ignored original package and host Node/npm/uv installations are unnecessary for this route. Actual per-laptop V2 logins are exported to ignored `.runtime/local-credentials.json`. Existing `.env` and PostgreSQL records are retained by repeated startup. Git does not copy the current laptop's project history or uploads; use the separate operator backup/restore procedure when that state is required. D-28 and EV-29 record implementation and executed fresh-checkout verification. No merge, default-branch change or public deployment.
+
 ## Owner-authorized demo credential publication
 
 The owner explicitly authorized pushing simulated demo credentials except `.env`. D-27 supersedes earlier privacy instructions for the nine existing `.runtime` demo credential JSON files only. They are versioned on `feat/procureplan-v2-marketplace`; dated coverage/isolation files describe disposable verification databases. Actual environment files, supplied package/reference copies and all other runtime artifacts remain ignored. No application behavior, database, account, migration, merge or deployment change. Automatic approval review rejected a broader archive/package publication, so the commit was narrowed before retrying.

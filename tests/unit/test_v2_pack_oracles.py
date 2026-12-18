@@ -1,19 +1,16 @@
-"""Independent, optional private-pack oracles for the V2 calculations.
+"""Independent canonical demo oracles for the V2 calculations.
 
-The pack is deliberately gitignored. These tests skip when it is unavailable;
-they never read or print the credential-bearing fixture.
+The portable CSV fixture is included in every checkout. These calculation tests
+never read or print the demo credential table.
 """
 
 import csv
 from pathlib import Path
 
-import pytest
-
 from app.v2_calculations import generate_bom, group_supplier_pairs, rank_contractors, rank_suppliers
 
 
-PACK = Path(__file__).resolve().parents[2] / "ProcurePlan_Solar_Codex_Pack" / "datasets"
-pytestmark = pytest.mark.skipif(not PACK.is_dir(), reason="Private V2 fixture pack is unavailable")
+PACK = Path(__file__).resolve().parents[2] / "fixtures" / "v2_demo" / "datasets"
 
 
 def table(name):
